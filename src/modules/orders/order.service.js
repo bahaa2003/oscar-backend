@@ -1277,6 +1277,17 @@ const processOrderRefund = async (orderId, remains = 0, auditContext = null) => 
             );
         }
 
+        // A PARTIAL result without a valid undelivered quantity must not fall
+        // through to the full-refund branch (zero remains means full only for
+        // the existing non-PARTIAL refund paths).
+        const partialRemains = Number(remains);
+        if (order.status === ORDER_STATUS.PARTIAL
+            && (!Number.isInteger(partialRemains) || partialRemains <= 0 || partialRemains > order.quantity)) {
+            throw new BusinessRuleError(
+                'Partial refund requires an undelivered quantity between 1 and the order quantity.',
+                'INVALID_REFUND_QUANTITY'
+            );
+        }
         const remainsCount = Math.max(0, parseInt(remains, 10) || 0);
         const isPartial = remainsCount > 0 && remainsCount < order.quantity;
 

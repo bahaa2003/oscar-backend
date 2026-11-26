@@ -322,14 +322,16 @@ const applyWalletOperation = async (operation, token, session = null) => {
     const user = await User.findOneAndUpdate(filter, update, { new: true, ...(session ? { session } : {}) })
         .select('+activeWalletOperation currency walletBalance creditUsed');
     if (!user) {
-        let currentQuery = User.findById(operation.userId).select('+activeWalletOperation walletBalance creditLimit');
+        let currentQuery = User.findById(operation.userId).select('+activeWalletOperation walletBalance creditLimit creditUsed');
         if (session) currentQuery = currentQuery.session(session);
         const current = await currentQuery;
         if (!current) throw new NotFoundError('User');
         if (current.activeWalletOperation?.operationKey !== operation.idempotencyKey || current.activeWalletOperation.leaseToken !== token) {
             throw new BusinessRuleError('Wallet operation lease was superseded.', 'WALLET_OPERATION_LEASE_LOST');
         }
-        if (operation.enforceAvailable) throw new InsufficientFundsError(Math.abs(operation.delta), (current.walletBalance || 0) + (current.creditLimit || 0));
+        if (operation.enforceAvailable) throw new InsufficientFundsError(Math.abs(operation.delta), Number(
+            ((current.walletBalance || 0) + ((current.creditLimit || 0) - (current.creditUsed || 0))).toFixed(2)
+        ));
         throw new BusinessRuleError('Wallet operation could not atomically update the balance.', 'WALLET_OPERATION_APPLY_CONFLICT');
     }
     return user.activeWalletOperation;
@@ -393,7 +395,23 @@ const releaseCompletedWalletLock = async (operation) => {
 
 const executeInSession = async (operationInput, session) => {
     const operation = await ensureOperationRecord(operationInput, session);
-    if (operation.status === STATUS.COMPLETED) return { operation, transaction: await upsertTransaction(operation, { session }), completed: true };
+    // A committed session may still await Outbox delivery. Its wallet change
+    // must not be applied again while the recovery worker finishes that work.
+    if ([STATUS.COMPLETED, STATUS.LEDGER_RECORDED, STATUS.OUTBOX_RECORDED].includes(operation.status)) {
+        const transaction = await WalletTransaction.findOne({ idempotencyKey: operation.idempotencyKey }).session(session);
+        if (operation.ledgerRequired !== false && (!transaction
+            || String(transaction.userId) !== String(operation.userId)
+            || transaction.type !== operation.transactionType
+            || Number(transaction.amount) !== Number(operation.amount)
+            || Number(transaction.balanceBefore) !== Number(operation.balanceBefore)
+            || Number(transaction.balanceAfter) !== Number(operation.balanceAfter))) {
+            throw new BusinessRuleError('Existing wallet ledger requires manual review.', 'WALLET_OPERATION_LEDGER_MISMATCH');
+        }
+        return { operation, transaction, completed: operation.status === STATUS.COMPLETED };
+    }
+    if (operation.status !== STATUS.PREPARED) {
+        throw new BusinessRuleError('Wallet operation must finish recovery before replay.', 'WALLET_OPERATION_PENDING');
+    }
     const token = crypto.randomUUID();
     const { user } = await reserveWallet(operation, token, session);
     const applied = await applyWalletOperation(operation, token, session);

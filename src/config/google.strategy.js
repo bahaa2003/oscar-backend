@@ -39,6 +39,7 @@ if (config.google.clientId && config.google.clientSecret) {
             },
             async (accessToken, refreshToken, profile, done) => {
                 try {
+                    require('../shared/utils/verifiedGoogleProfile')(profile);
                     const googleId = profile.id;
                     const email = (profile.emails?.[0]?.value ?? '').toLowerCase();
                     const name = profile.displayName || email.split('@')[0];

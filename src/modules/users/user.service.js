@@ -67,6 +67,7 @@ const getUserById = async (id) => {
 const approveUser = async (targetUserId, adminId, auditContext = null) => {
     const user = await User.findById(targetUserId).select('-password');
     if (!user) throw new NotFoundError('User');
+    await require('../../shared/utils/accountTarget')(adminId, user);
 
     if (user.status === USER_STATUS.ACTIVE) {
         throw new BusinessRuleError(
@@ -127,6 +128,7 @@ const approveUser = async (targetUserId, adminId, auditContext = null) => {
 const rejectUser = async (targetUserId, adminId, auditContext = null) => {
     const user = await User.findById(targetUserId).select('-password');
     if (!user) throw new NotFoundError('User');
+    await require('../../shared/utils/accountTarget')(adminId, user);
 
     if (user.status === USER_STATUS.REJECTED) {
         throw new BusinessRuleError(
@@ -222,9 +224,25 @@ const getMyProfile = async (userId) => {
  * Customer: Update own profile (self-service).
  * Only allows safe fields: name, email, phone, username, password.
  */
-const updateMyProfile = async (userId, { name, email, phone, username, password }) => {
+const updateMyProfile = async (userId, { name, email, phone, username, password, currentPassword }) => {
     const user = await User.findById(userId);
     if (!user) throw new NotFoundError('User');
+
+    // A profile edit must never change the denomination of an existing wallet.
+    if (email !== undefined && String(email).trim().toLowerCase() !== user.email) {
+        throw new BusinessRuleError('Email changes require verified account recovery.', 'EMAIL_CHANGE_REQUIRES_VERIFICATION');
+    }
+    if (password !== undefined) {
+        const credentials = await User.findById(userId).select('+password');
+        if (typeof password !== 'string' || password.length < 12 || Buffer.byteLength(password) > 72) {
+            throw new BusinessRuleError('Password must contain 12 to 72 bytes.', 'WEAK_PASSWORD');
+        }
+        if (typeof currentPassword !== 'string' || !credentials.password || !await credentials.comparePassword(currentPassword)) {
+            throw new BusinessRuleError('A valid current password is required.', 'CURRENT_PASSWORD_REQUIRED');
+        }
+    }
+
+
 
     if (name !== undefined) user.name = name;
     if (email !== undefined) user.email = email;

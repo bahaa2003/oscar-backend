@@ -114,6 +114,7 @@ const createDepositRequest = async ({
     senderDetails = null,
     auditContext = null,
 }) => {
+    await require('../../shared/utils/depositLimits').checkAmount(requestedAmount, currency);
     // Confirm user exists (belt-and-suspenders — middleware already checks ACTIVE)
     const user = await User.findById(userId).select('_id role name email');
     if (!user) throw new NotFoundError('User');
@@ -374,7 +375,7 @@ const reserveDepositApproval = async (userId, depositId, currency, amount, sessi
         {
             _id: userId,
             currency: walletCurrencyMatch(currency),
-            activeWalletOperation: { $exists: false },
+            activeWalletOperation: null,
         },
         { $set: { activeWalletOperation: reservation }, $addToSet: { pendingDepositApprovals: depositId } },
         options
@@ -509,7 +510,7 @@ const acquireUserWalletLease = async (deposit, currency, amount, leaseToken, lea
     }
 
     const filter = { _id: deposit.userId, currency: walletCurrencyMatch(currency) };
-    if (!active) filter.activeWalletOperation = { $exists: false };
+    if (!active) filter.activeWalletOperation = null;
     else {
         filter['activeWalletOperation.operationKey'] = key;
         filter['activeWalletOperation.leaseToken'] = active.leaseToken;
@@ -804,6 +805,9 @@ const resumeDepositApproval = async (depositId, preferredLeaseToken = null) => {
 const approveDeposit = async (depositId, adminId, adminOverrides = {}, auditContext = null) => {
     let existing = await DepositRequest.findById(depositId);
     if (!existing) throw new NotFoundError('DepositRequest');
+    require('../../shared/utils/depositReviewPolicy').immutableAmount(existing, adminOverrides);
+    await require('../../shared/utils/depositLimits').checkAmount(existing.requestedAmount, existing.currency);
+    await require('../../shared/utils/depositLimits').checkReviewer(adminId, existing, adminOverrides);
     if (existing.status === DEPOSIT_STATUS.APPROVED) throw new BusinessRuleError('This deposit request has already been approved.', 'DEPOSIT_ALREADY_APPROVED');
     if (existing.status === DEPOSIT_STATUS.REJECTED) throw new BusinessRuleError('A rejected deposit cannot be approved. Create a new request.', 'DEPOSIT_ALREADY_REJECTED');
 
@@ -1311,6 +1315,7 @@ const getDepositById = async (depositId, requestingUserId = null) => {
  * @returns {Promise<DepositRequest>}
  */
 const updatePendingDeposit = async (depositId, data, adminId) => {
+    require('../../shared/utils/depositReviewPolicy').immutableUpdate(data);
     const deposit = await DepositRequest.findById(depositId);
     if (!deposit) throw new NotFoundError('Deposit request');
 

@@ -102,6 +102,7 @@ const getTransactionHistory = async (userId, { page = 1, limit = 20 } = {}) => {
  * No MongoDB transactions — uses atomic findOneAndUpdate + sequential create.
  */
 const addFunds = async (userId, amount, reason, adminId, idempotencyKey = null) => {
+    await require('../../shared/utils/atomicAdminWallet').requireAdmin(adminId);
     const parsedAmount = safeRound(Number(amount));
 
     if (parsedAmount <= 0 || parsedAmount > MAX_ADJUSTMENT) {
@@ -152,6 +153,7 @@ const addFunds = async (userId, amount, reason, adminId, idempotencyKey = null) 
  *   newBalance = walletBalance - amount (can go negative up to -creditLimit)
  */
 const deductFunds = async (userId, amount, reason, adminId, idempotencyKey = null) => {
+    await require('../../shared/utils/atomicAdminWallet').requireAdmin(adminId);
     const parsedAmount = safeRound(Number(amount));
 
     if (parsedAmount <= 0 || parsedAmount > MAX_ADJUSTMENT) {
@@ -232,6 +234,7 @@ const deductFunds = async (userId, amount, reason, adminId, idempotencyKey = nul
  * Credit usage is recalculated based on the new balance.
  */
 const setBalance = async (userId, targetBalance, reason, adminId, idempotencyKey = null) => {
+    await require('../../shared/utils/atomicAdminWallet').requireAdmin(adminId);
     const newBalance = safeRound(Number(targetBalance));
 
     if (!Number.isFinite(newBalance)) {

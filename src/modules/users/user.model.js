@@ -396,6 +396,7 @@ userSchema.virtual('quantityRemaining').get(function () {
 });
 
 // ─── Pre-save Hook: Hash Password ────────────────────────────────────────────
+require('../../shared/utils/sessionControl').install(userSchema);
 userSchema.pre('save', async function (next) {
     // Skip if no password set (OAuth users) or password not modified
     if (!this.password || !this.isModified('password')) return next();

@@ -217,8 +217,8 @@ const getProducts = catchAsync(async (req, res) => {
     const filter = { isActive: true, deletedAt: null };
     if (req.query.search) {
         filter.$or = [
-            { name: { $regex: req.query.search, $options: 'i' } },
-            { description: { $regex: req.query.search, $options: 'i' } },
+            { name: { $regex: require('../../shared/utils/literalSearch')(req.query.search), $options: 'i' } },
+            { description: { $regex: require('../../shared/utils/literalSearch')(req.query.search), $options: 'i' } },
         ];
     }
 
@@ -248,7 +248,7 @@ const getProducts = catchAsync(async (req, res) => {
     const converted = products.map((p) => {
         const markedUpUSD = calculateFinalPrice(p.basePrice, markupPercentage);
         return {
-            ...p,
+            ...require('../../shared/utils/customerProduct')(p, markedUpUSD),
             markedUpPriceUSD: markedUpUSD,
             displayPrice: usdToLocal(markedUpUSD, rate),
             displayCurrency: userCurrency,
@@ -289,7 +289,7 @@ const getProduct = catchAsync(async (req, res) => {
     const markedUpUSD = calculateFinalPrice(product.basePrice, markupPercentage);
 
     sendSuccess(res, {
-        ...product,
+        ...require('../../shared/utils/customerProduct')(product, markedUpUSD),
         markedUpPriceUSD: markedUpUSD,
         displayPrice: usdToLocal(markedUpUSD, rate),
         displayCurrency: userCurrency,

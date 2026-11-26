@@ -98,29 +98,22 @@ router.post(
  * @desc   Redirect user to Google consent screen
  * @access Public
  */
-router.get(
-    '/google',
-    requireGoogleConfig,
-    passport.authenticate('google', {
-        scope: ['profile', 'email'],
-        session: false,
-    })
-);
+router.get('/google', requireGoogleConfig, async (req,res,next) => {
+    try {
+        const state = await require('../../shared/utils/oauthHandoff').begin(req);
+        return passport.authenticate('google', {scope:['profile','email'],session:false,state})(req,res,next);
+    } catch(error) { next(error); }
+});
 
 /**
  * @route  GET /api/auth/google/callback
  * @desc   Google calls this after authentication
  * @access Public (OAuth callback)
  */
-router.get(
-    '/google/callback',
-    requireGoogleConfig,
-    passport.authenticate('google', {
-        session: false,
-        failureRedirect: '/api/auth/google/failure',
-    }),
-    authController.googleCallback
-);
+router.get('/google/callback', requireGoogleConfig, async (req,res,next) => {
+    try { req.oauthState = await require('../../shared/utils/oauthHandoff').consumeState(req.query.state); next(); }
+    catch(error) { next(error); }
+}, passport.authenticate('google', {session:false,failureRedirect:'/api/auth/google/failure'}), authController.googleCallback);
 
 /**
  * @route  GET /api/auth/google/failure
@@ -164,4 +157,7 @@ router.post('/2fa/disable', authenticate, disable2FAValidation, validate, authCo
  */
 router.post('/verify-2fa', authLimiter, verify2FAValidation, validate, authController.verify2FA);
 
+router.post('/google/exchange', authLimiter, require('../../shared/utils/oauthHandoff').exchange);
+router.post('/2fa/disable-google/request', authLimiter, authenticate, require('../../shared/utils/googleMfaDisable').request);
+router.post('/2fa/disable-google/confirm', authLimiter, authenticate, require('../../shared/utils/googleMfaDisable').confirm);
 module.exports = router;
