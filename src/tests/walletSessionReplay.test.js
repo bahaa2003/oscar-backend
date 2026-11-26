@@ -122,8 +122,8 @@ test('ledger-free currency conversion can replay after the first conversion comm
 
 test('insufficient-funds error reports the amount used by the existing debit guard', async () => {
     const { customer } = await createCustomerWithGroup({ walletBalance: -1302.33, creditLimit: 3000, creditUsed: 1302.33, currency: 'EGP' });
-    await expect(wallet.debitWalletAtomic({ userId: customer._id, amount: 400, reference: new mongoose.Types.ObjectId() }))
-        .rejects.toMatchObject({ code: 'INSUFFICIENT_FUNDS', available: 395.34, required: 400 });
+    await expect(wallet.debitWalletAtomic({ userId: customer._id, amount: 2000, reference: new mongoose.Types.ObjectId() }))
+        .rejects.toMatchObject({ code: 'INSUFFICIENT_FUNDS', available: 1697.67, required: 2000 });
     const user = await User.findById(customer._id);
     expect(user.walletBalance).toBe(-1302.33);
     expect(user.creditUsed).toBe(1302.33);

@@ -25,17 +25,6 @@ module.exports = async file => {
                 || offset + row * height > data.length || data.readUInt32LE(2) !== data.length) throw new Error('Invalid bitmap');
             return;
         }
-        if (ext === '.bmp') {
-            const data = await fs.readFile(file.path);
-            if (data.length < 54 || file.mimetype !== 'image/bmp' || data.subarray(0, 2).toString() !== 'BM') throw new Error('Invalid bitmap');
-            const width = data.readInt32LE(18), height = Math.abs(data.readInt32LE(22));
-            const bits = data.readUInt16LE(28), offset = data.readUInt32LE(10);
-            const row = Math.ceil(width * bits / 32) * 4;
-            if (width < 1 || height < 1 || width * height > 16_000_000 || ![24, 32].includes(bits)
-                || data.readUInt16LE(26) !== 1 || data.readUInt32LE(30) !== 0 || offset < 54
-                || offset + row * height > data.length || data.readUInt32LE(2) !== data.length) throw new Error('Invalid bitmap');
-            return;
-        }
         const formats = { '.jpg': 'jpeg', '.jpeg': 'jpeg', '.png': 'png', '.webp': 'webp', '.gif': 'gif' };
         const image = sharp(file.path, { failOn: 'error', limitInputPixels: 16_000_000 });
         const info = await image.metadata();

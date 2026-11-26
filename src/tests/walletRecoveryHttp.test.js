@@ -1,6 +1,6 @@
 'use strict';
 
-const jwt = require('jsonwebtoken');
+const { issue: issueSession } = require('../shared/utils/sessionControl');
 const mongoose = require('mongoose');
 const { connectTestDB, disconnectTestDB, clearCollections, createAdmin, createCustomerWithGroup } = require('./testHelpers');
 const { User, USER_STATUS } = require('../modules/users/user.model');
@@ -20,7 +20,7 @@ beforeAll(async () => {
     baseUrl = `http://127.0.0.1:${server.address().port}`;
     request = async (path, user, method = 'GET') => {
         const headers = {};
-        if (user) headers.Authorization = `Bearer ${jwt.sign({ id: String(user._id) }, process.env.JWT_SECRET)}`;
+        if (user) headers.Authorization = `Bearer ${await issueSession(user._id)}`;
         const response = await fetch(`${baseUrl}${path}`, { method, headers });
         return { status: response.status, body: await response.json() };
     };
@@ -68,7 +68,7 @@ test('admin wallet credit endpoint replays an idempotent request without crediti
     const idempotencyKey = 'admin-credit-http-retry-001';
     const sendCredit = async (user) => {
         const headers = { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey };
-        if (user) headers.Authorization = `Bearer ${jwt.sign({ id: String(user._id) }, process.env.JWT_SECRET)}`;
+        if (user) headers.Authorization = `Bearer ${await issueSession(user._id)}`;
         const response = await fetch(`${baseUrl}${path}`, {
             method: 'POST', headers,
             body: JSON.stringify({ amount: 800, reason: 'HTTP wallet credit verification', idempotencyKey }),
@@ -92,7 +92,7 @@ test('admin wallet debit endpoint deducts from remaining credit once and enforce
     const path = `/api/admin/wallets/${customer._id}/deduct`;
     const sendDebit = async (user, amount, key) => {
         const headers = { 'Content-Type': 'application/json', 'Idempotency-Key': key };
-        if (user) headers.Authorization = `Bearer ${jwt.sign({ id: String(user._id) }, process.env.JWT_SECRET)}`;
+        if (user) headers.Authorization = `Bearer ${await issueSession(user._id)}`;
         const response = await fetch(`${baseUrl}${path}`, {
             method: 'POST', headers,
             body: JSON.stringify({ amount, reason: 'HTTP wallet debit verification', idempotencyKey: key }),
@@ -136,7 +136,7 @@ test('admin wallet debit accepts a stored balance with floating-point dust over 
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${jwt.sign({ id: String(admin._id) }, process.env.JWT_SECRET)}`,
+            Authorization: `Bearer ${await issueSession(admin._id)}`,
             'Idempotency-Key': idempotencyKey,
         },
         body: JSON.stringify({ amount: 40, reason: 'Legacy decimal debit', idempotencyKey }),
@@ -156,7 +156,7 @@ test('admin can add and deduct funds for a customer with an active credit limit 
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                Authorization: `Bearer ${jwt.sign({ id: String(admin._id) }, process.env.JWT_SECRET)}`,
+                Authorization: `Bearer ${await issueSession(admin._id)}`,
                 'Idempotency-Key': key,
             },
             body: JSON.stringify({ amount, reason: 'Admin credit-limit wallet verification', idempotencyKey: key }),
@@ -196,7 +196,7 @@ test('admin wallet credit treats a legacy null wallet reservation as unlocked', 
     const response = await fetch(`${baseUrl}/api/admin/wallets/${customer._id}/add`, {
         method: 'POST',
         headers: {
-            Authorization: `Bearer ${jwt.sign({ id: String(admin._id) }, process.env.JWT_SECRET)}`,
+            Authorization: `Bearer ${await issueSession(admin._id)}`,
             'Content-Type': 'application/json',
             'Idempotency-Key': 'admin-credit-null-wallet-lock-001',
         },
@@ -229,7 +229,7 @@ test('admin wallet credit repairs a stale PREPARED retry without applying a stal
     const response = await fetch(`${baseUrl}/api/admin/wallets/${customer._id}/add`, {
         method: 'POST',
         headers: {
-            Authorization: `Bearer ${jwt.sign({ id: String(admin._id) }, process.env.JWT_SECRET)}`,
+            Authorization: `Bearer ${await issueSession(admin._id)}`,
             'Content-Type': 'application/json',
             'Idempotency-Key': idempotencyKey,
         },

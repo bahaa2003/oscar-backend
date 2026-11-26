@@ -55,7 +55,7 @@ async function main() {
     const { ThemePayment, ThemeSubscription } = require('../src/modules/theme/subscription.model');
     const { Category } = require('../src/modules/categories/category.model');
     const { Currency } = require('../src/modules/currency/currency.model');
-    const jwt = require('jsonwebtoken');
+    const { issue: issueSession } = require('../src/shared/utils/sessionControl');
     const admin = await helpers.createAdmin({ phone: '+201000000001', profileCompletedAt: new Date() });
     const customer = (await helpers.createCustomerWithGroup({ phone: '+201000000002', profileCompletedAt: new Date() })).customer;
     await Currency.create({ code: 'USD', name: 'Test US dollar', symbol: '$', platformRate: 1, isActive: true });
@@ -120,7 +120,7 @@ async function main() {
             if (!localStorage.getItem('oscar-theme')) localStorage.setItem('oscar-theme', 'light');
             localStorage.setItem('oscar-store-service-notice-seen-v1', '1');
             if (auth) localStorage.setItem('auth-storage', JSON.stringify({ state: auth }));
-        }, user ? { token: jwt.sign({ id: user._id.toString(), role: user.role }, process.env.JWT_SECRET),
+        }, user ? { token: await issueSession(user._id),
             user: { id: user._id.toString(), role: user.role.toLowerCase(), status: 'ACTIVE', verified: true, phone: user.phone, name: user.name } } : null);
         return page;
     };
@@ -269,7 +269,7 @@ async function main() {
     const image = await require('sharp')({ create: { width: 256, height: 128, channels: 3, background: '#123456' } }).png().toBuffer();
     const form = new FormData(); form.append('image', new Blob([image], { type: 'image/png' }), 'theme-browser-fixture.png');
     const uploadResponse = await fetch(`${apiOrigin}/api/admin/theme/media/upload`, { method: 'POST',
-        headers: { Authorization: `Bearer ${jwt.sign({ id: admin._id.toString(), role: admin.role }, process.env.JWT_SECRET)}` }, body: form });
+        headers: { Authorization: `Bearer ${await issueSession(admin._id)}` }, body: form });
     const uploaded = await uploadResponse.json();
     if (uploaded.data?.path) uploadedFixture = path.join(__dirname, '..', uploaded.data.path);
     assert.equal(uploadResponse.status, 200, JSON.stringify(uploaded));

@@ -329,9 +329,13 @@ const applyWalletOperation = async (operation, token, session = null) => {
         if (current.activeWalletOperation?.operationKey !== operation.idempotencyKey || current.activeWalletOperation.leaseToken !== token) {
             throw new BusinessRuleError('Wallet operation lease was superseded.', 'WALLET_OPERATION_LEASE_LOST');
         }
-        if (operation.enforceAvailable) throw new InsufficientFundsError(Math.abs(operation.delta), Number(
-            ((current.walletBalance || 0) + ((current.creditLimit || 0) - (current.creditUsed || 0))).toFixed(2)
-        ));
+        if (operation.enforceAvailable) {
+            const balance = current.walletBalance || 0;
+            const independentlyUsedCredit = Math.max(0, (current.creditUsed || 0) - Math.max(0, -balance));
+            throw new InsufficientFundsError(Math.abs(operation.delta), Number(
+                (balance + (current.creditLimit || 0) - independentlyUsedCredit).toFixed(2)
+            ));
+        }
         throw new BusinessRuleError('Wallet operation could not atomically update the balance.', 'WALLET_OPERATION_APPLY_CONFLICT');
     }
     return user.activeWalletOperation;

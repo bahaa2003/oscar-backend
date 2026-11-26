@@ -1,6 +1,6 @@
 'use strict';
 
-const jwt = require('jsonwebtoken');
+const { issue: issueSession } = require('../shared/utils/sessionControl');
 const fs = require('fs/promises');
 const path = require('path');
 const sharp = require('sharp');
@@ -30,7 +30,7 @@ const createGrant = (owner, overrides = {}) => PlatformThemeGrant.create({
     reason: 'isolated test grant', status: 'ACTIVE',
     startsAt: new Date(Date.now() - 60_000), expiresAt: new Date(Date.now() + 7 * 86_400_000), ...overrides,
 });
-const auth = (user) => ({ Authorization: `Bearer ${jwt.sign({ id: user._id.toString(), role: user.role }, process.env.JWT_SECRET)}` });
+const auth = async (user) => ({ Authorization: `Bearer ${await issueSession(user._id)}` });
 
 test('an existing owner grant enables ULTRA without creating payment/subscription or changing dates', async () => {
     expect(PlatformThemeGrant.collection.collectionName).toBe('platformthemegrants');
@@ -41,14 +41,14 @@ test('an existing owner grant enables ULTRA without creating payment/subscriptio
     expect((await theme.getStatus()).eligibility).toMatchObject({ plan: 'THEME_ULTRA', canPublish: true,
         subscription: { status: 'ACTIVE', startsAt: before.startsAt, expiresAt: before.expiresAt } });
     for (const url of ['/api/admin/theme/settings', '/api/admin/theme/entitlement', '/api/admin/theme/subscription']) {
-        const response = await fetch(`${baseUrl}${url}`, { headers: auth(owner) });
+        const response = await fetch(`${baseUrl}${url}`, { headers: await auth(owner) });
         expect(response.status).toBe(200);
         const { data } = await response.json();
         expect(data.eligibility).toMatchObject({ plan: 'THEME_ULTRA', canPublish: true,
             subscription: { status: 'ACTIVE', startsAt: before.startsAt.toISOString(), expiresAt: before.expiresAt.toISOString() } });
     }
     const customer = (await createCustomerWithGroup()).customer;
-    expect((await fetch(`${baseUrl}/api/admin/theme/entitlement`, { headers: auth(customer) })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/admin/theme/entitlement`, { headers: await auth(customer) })).status).toBe(403);
     expect(await ThemePayment.countDocuments({})).toBe(0);
     expect(await ThemeSubscription.countDocuments({})).toBe(0);
     expect(await PlatformThemeGrant.countDocuments({})).toBe(1);
@@ -62,13 +62,13 @@ test('an active grant allows theme publication and a real image upload without m
     const config = preset('gold');
     config.brand.sidebarTemplate = 'royal';
     const response = await fetch(`${baseUrl}/api/admin/theme/publish`, { method: 'POST',
-        headers: { ...auth(owner), 'Content-Type': 'application/json' }, body: JSON.stringify(config) });
+        headers: { ...await auth(owner), 'Content-Type': 'application/json' }, body: JSON.stringify(config) });
     expect(response.status).toBe(200);
     expect((await response.json()).data.published.brand.sidebarTemplate).toBe('royal');
     const image = await sharp({ create: { width: 128, height: 128, channels: 3, background: '#123456' } }).png().toBuffer();
     const body = new FormData();
     body.append('image', new Blob([image], { type: 'image/png' }), 'isolated-theme-grant.png');
-    const uploaded = await fetch(`${baseUrl}/api/admin/theme/media/upload`, { method: 'POST', headers: auth(owner), body });
+    const uploaded = await fetch(`${baseUrl}/api/admin/theme/media/upload`, { method: 'POST', headers: await auth(owner), body });
     expect(uploaded.status).toBe(200);
     const uploadedPath = (await uploaded.json()).data.path;
     expect(uploadedPath).toMatch(/^\/uploads\/themes\/\d+-[a-f\d]{16}\.png$/);

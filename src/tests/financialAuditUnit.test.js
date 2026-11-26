@@ -10,6 +10,7 @@ const mongoose = require('mongoose');
 const { User } = require('../modules/users/user.model');
 const { Order, ORDER_STATUS } = require('../modules/orders/order.model');
 const { WalletTransaction } = require('../modules/wallet/walletTransaction.model');
+const { WalletOperation } = require('../modules/wallet/walletOperation.model');
 const { DepositRequest } = require('../modules/deposits/deposit.model');
 const { DepositCreditGuard } = require('../modules/deposits/depositCreditGuard.model');
 const { executeWalletOperation } = require('../modules/wallet/walletOperation.service');
@@ -20,6 +21,7 @@ const deposits = require('../modules/deposits/deposit.service');
 afterEach(() => jest.restoreAllMocks());
 
 test('a debit of 10 on balance -20 and credit used 20 draws only 10 new credit', async () => {
+    jest.spyOn(WalletOperation, 'exists').mockResolvedValue(null);
     const adminId=new mongoose.Types.ObjectId();
     jest.spyOn(User, 'findById').mockImplementation(id => String(id)===String(adminId)
         ? {select:()=>({session:async()=>({role:'ADMIN',status:'ACTIVE'})})}

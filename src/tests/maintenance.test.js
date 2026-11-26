@@ -1,6 +1,6 @@
 'use strict';
 
-const jwt = require('jsonwebtoken');
+const { issue: issueSession } = require('../shared/utils/sessionControl');
 const { connectTestDB, disconnectTestDB, clearCollections, createAdmin, createCustomerWithGroup } = require('./testHelpers');
 const { Setting } = require('../modules/admin/setting.model');
 const { Order } = require('../modules/orders/order.model');
@@ -25,7 +25,7 @@ beforeEach(clearCollections);
 
 const request = async (path, user, method = 'GET', body) => {
     const headers = { 'Content-Type': 'application/json' };
-    if (user) headers.Authorization = `Bearer ${jwt.sign({ id: user._id.toString(), role: user.role }, process.env.JWT_SECRET)}`;
+    if (user) headers.Authorization = `Bearer ${await issueSession(user._id)}`;
     const response = await fetch(`${baseUrl}${path}`, {
         method,
         headers,
@@ -116,4 +116,15 @@ test('an administrator whose role was revoked cannot bypass maintenance with an 
 
     expect((await request('/api/categories', admin)).body.code).toBe('MAINTENANCE_MODE');
     expect((await request('/api/maintenance/status', admin)).body.data.canBypass).toBe(false);
+});
+
+test('maintenance bypass rejects a revoked administrator session', async () => {
+    const admin = await createAdmin();
+    const token = await issueSession(admin._id);
+    const { isAuthorizedAdmin } = require('../shared/middlewares/maintenanceGate');
+    const req = { headers: { authorization: `Bearer ${token}` } };
+    expect(await isAuthorizedAdmin(req)).toBe(true);
+    admin.password = 'ReplacementPassword123!';
+    await admin.save();
+    expect(await isAuthorizedAdmin(req)).toBe(false);
 });

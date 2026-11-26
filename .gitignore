@@ -4,3 +4,4 @@ dist/
 *.log
 .wwebjs_auth/
 .wwebjs_cache/
+uploads/

@@ -7,7 +7,7 @@ process.env.THEME_PAYMENT_BINANCE_ID = 'TEST-BINANCE-ID';
 process.env.THEME_PAYMENT_TRC20_ADDRESS = 'TEST-TRC20-DESTINATION';
 process.env.THEME_PAYMENT_BEP20_ADDRESS = 'TEST-BEP20-DESTINATION';
 
-const jwt = require('jsonwebtoken');
+const { issue: issueSession } = require('../shared/utils/sessionControl');
 const { connectTestDB, disconnectTestDB, clearCollections, createCustomerWithGroup, createAdmin } = require('./testHelpers');
 const { ThemeSettings, ThemeHistory } = require('../modules/theme/theme.model');
 const { ThemeSubscription, ThemePayment, ThemeActivationCode, ThemeCodeUse } = require('../modules/theme/subscription.model');
@@ -39,7 +39,7 @@ const customer = async () => (await createCustomerWithGroup({
     phone: '01012345678', profileCompletedAt: new Date(),
 })).customer;
 const request = async (path, user, method = 'GET', body) => {
-    const token = jwt.sign({ id: user._id.toString(), role: user.role }, process.env.JWT_SECRET);
+    const token = await issueSession(user._id);
     const response = await fetch(`${baseUrl}${path}`, { method,
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body) });
@@ -714,13 +714,13 @@ test('verified Pro admin can upload and publish a logo with a premium preset', a
         startsAt, expiresAt: theme.addCalendarMonthsUTC(startsAt, 3) });
     const bytes = await sharp({ create: { width: 128, height: 128, channels: 4,
         background: '#2563EB' } }).png().toBuffer();
-    const token = jwt.sign({ id: admin._id.toString(), role: admin.role }, process.env.JWT_SECRET);
+    const token = await issueSession(admin._id);
     const invalidForm = new FormData();
     invalidForm.append('image', new Blob([Buffer.from('not a png')], { type: 'image/png' }), 'fake.png');
     const invalidUpload = await fetch(`${baseUrl}/api/admin/theme/media/upload`, {
         method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: invalidForm });
     expect(invalidUpload.status).toBe(422);
-    expect((await invalidUpload.json()).code).toBe('INVALID_FILE_TYPE');
+    expect((await invalidUpload.json()).code).toBe('INVALID_FILE_CONTENT');
 
     const form = new FormData();
     form.append('image', new Blob([bytes], { type: 'image/png' }), 'logo.png');

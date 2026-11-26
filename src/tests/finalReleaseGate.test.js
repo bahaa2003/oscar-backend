@@ -13,6 +13,7 @@ const { WalletOperation } = require('../modules/wallet/walletOperation.model');
 const { WalletTransaction } = require('../modules/wallet/walletTransaction.model');
 const { AuditOutbox } = require('../modules/audit/auditOutbox.model');
 const { AuditLog } = require('../modules/audit/audit.model');
+const { createAdmin } = require('./testHelpers');
 
 const stages = ['prepared', 'reservation', 'balance', 'transaction', 'outbox', 'audit', 'completed', 'released'];
 const actions = [
@@ -98,7 +99,7 @@ describe('Complete standalone financial failure-injection matrix', () => {
             currency: 'USD', walletBalance: action.debt ? -100 : 100,
             creditLimit: action.debt ? 500 : 0, creditUsed: action.debt ? 100 : 0,
         });
-        const actorId = new mongoose.Types.ObjectId();
+        const actorId = (await createAdmin())._id;
         const key = `release-gate:${action.name}:${stage}:${new mongoose.Types.ObjectId()}`;
         let subjectId = new mongoose.Types.ObjectId();
         if (action.deposit) {

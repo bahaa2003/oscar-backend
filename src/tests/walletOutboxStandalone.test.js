@@ -17,6 +17,7 @@ const { AuditLog } = require('../modules/audit/audit.model');
 const { makeAuditEvent, deliverOneAuditEvent } = require('../modules/audit/auditOutbox.service');
 const { WALLET_ACTIONS, ENTITY_TYPES, ACTOR_ROLES } = require('../modules/audit/audit.constants');
 const walletOperations = require('../modules/wallet/walletOperation.service');
+const { createAdmin } = require('./testHelpers');
 
 describe('Wallet operation reliability on MongoDB Standalone', () => {
     let mongo;
@@ -272,7 +273,7 @@ describe('Wallet operation reliability on MongoDB Standalone', () => {
 
     test('currency conversion holds the wallet lease and atomically records the converted balance', async () => {
         await Currency.create({ code: 'EUR', name: 'Euro', symbol: '€', platformRate: 2, isActive: true });
-        const admin = new mongoose.Types.ObjectId();
+        const admin = (await createAdmin())._id;
         const adminUsers = require('../modules/admin/admin.users.service');
         const balanceBefore = (await User.findById(user._id)).walletBalance;
         const updated = await adminUsers.updateUserCurrency(user._id, 'EUR', admin);
@@ -287,7 +288,7 @@ describe('Wallet operation reliability on MongoDB Standalone', () => {
     test('refunds and admin adjustments remain resumable and idempotent on standalone MongoDB', async () => {
         const wallet = require('../modules/wallet/wallet.service');
         const adminWallet = require('../modules/admin/admin.wallet.service');
-        const adminId = new mongoose.Types.ObjectId();
+        const adminId = (await createAdmin())._id;
         const reference = new mongoose.Types.ObjectId();
         const balanceBefore = (await User.findById(user._id)).walletBalance;
         const refundKey = `standalone-refund:${user._id}`;
@@ -307,7 +308,7 @@ describe('Wallet operation reliability on MongoDB Standalone', () => {
     test('purchase debit, refund, admin credit/debit, and both bulk debt paths recover after a ledger-stage failure', async () => {
         const wallet = require('../modules/wallet/wallet.service');
         const adminWallet = require('../modules/admin/admin.wallet.service');
-        const adminId = new mongoose.Types.ObjectId();
+        const adminId = (await createAdmin())._id;
         const groupId = user.groupId;
         const runWithLedgerFailure = async (operation) => {
             const original = WalletTransaction.findOneAndUpdate;
@@ -394,7 +395,7 @@ describe('Wallet operation reliability on MongoDB Standalone', () => {
             amountUsd: 11,
             receiptImage: 'uploads/deposits/standalone-test.jpg',
         });
-        const adminId = new mongoose.Types.ObjectId();
+        const adminId = (await createAdmin())._id;
         await depositService.approveDeposit(deposit._id, adminId);
         expect((await DepositRequest.findById(deposit._id)).status).toBe('APPROVED');
         expect(await WalletTransaction.countDocuments({ reference: deposit._id, type: 'CREDIT' })).toBe(1);

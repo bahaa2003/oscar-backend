@@ -11,9 +11,10 @@ const isAuthorizedAdmin = async (req) => {
 
     try {
         const token = authorization.slice(7).trim();
-        const decoded = jwt.verify(token, config.jwt.secret);
+        const decoded = jwt.verify(token, config.jwt.secret, { algorithms: ['HS256'] });
         if (!decoded?.id || decoded.purpose === '2fa-pending') return false;
-        const user = await User.findById(decoded.id).select('role status').lean();
+        const user = await User.findById(decoded.id).select('role status sessionVersion isTwoFactorEnabled deletedAt blockedAt').lean();
+        require('../utils/sessionControl').validate(decoded, user);
         return user?.role === ROLES.ADMIN && user?.status === USER_STATUS.ACTIVE;
     } catch {
         return false;
