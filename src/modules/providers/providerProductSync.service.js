@@ -361,7 +361,7 @@ const syncProviderProducts = async (providerId, adapterOptions = {}) => {
 
     try {
         // ── Validate provider (now safe to await — lock is already held) ──────
-        const provider = await Provider.findById(providerId);
+        const provider = await Provider.findById(providerId).select('+apiToken +apiKey');
         if (!provider) {
             throw new NotFoundError('Provider');
         }

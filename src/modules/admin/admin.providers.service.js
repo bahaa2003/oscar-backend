@@ -19,13 +19,13 @@ const { ADMIN_ACTIONS, ENTITY_TYPES, ACTOR_ROLES } = require('../audit/audit.con
 const listProviders = async ({ includeInactive = true } = {}) => {
     const filter = { deletedAt: null };
     if (!includeInactive) filter.isActive = true;
-    return Provider.find(filter).sort({ name: 1 });
+    return Provider.find(filter).select('+apiToken +apiKey').sort({ name: 1 });
 };
 
 // ─── Get one ──────────────────────────────────────────────────────────────────
 
 const getProviderById = async (id) => {
-    const provider = await Provider.findById(id);
+    const provider = await Provider.findById(id).select('+apiToken +apiKey');
     if (!provider) throw new NotFoundError('Provider');
     return provider;
 };
@@ -50,10 +50,10 @@ const createProvider = async (data, adminId) => {
 // ─── Update ───────────────────────────────────────────────────────────────────
 
 const updateProvider = async (id, data, adminId) => {
-    const provider = await Provider.findById(id);
+    const provider = await Provider.findById(id).select('+apiToken +apiKey');
     if (!provider) throw new NotFoundError('Provider');
 
-    const before = provider.toObject();
+    const before = { ...provider.toObject(), hasApiToken: Boolean(provider.apiToken || provider.apiKey) };
     const { name, slug, baseUrl, apiToken, isActive, syncInterval, supportedFeatures } = data;
 
     if (name !== undefined) provider.name = name;
@@ -72,7 +72,7 @@ const updateProvider = async (id, data, adminId) => {
         action: ADMIN_ACTIONS.PROVIDER_UPDATED,
         entityType: ENTITY_TYPES.PROVIDER,
         entityId: provider._id,
-        metadata: { before, after: provider.toObject() },
+        metadata: { before, after: { ...provider.toObject(), hasApiToken: Boolean(provider.apiToken || provider.apiKey) } },
     });
 
     return provider;
@@ -98,7 +98,7 @@ const deleteProvider = async (id, adminId) => {
 // ─── Toggle Active ────────────────────────────────────────────────────────────
 
 const toggleProvider = async (id, adminId) => {
-    const provider = await Provider.findById(id);
+    const provider = await Provider.findById(id).select('+apiToken +apiKey');
     if (!provider) throw new NotFoundError('Provider');
 
     provider.isActive = !provider.isActive;
@@ -119,7 +119,7 @@ const toggleProvider = async (id, adminId) => {
 // ─── Get Provider Balance ─────────────────────────────────────────────────────
 
 const getProviderBalance = async (id) => {
-    const provider = await Provider.findById(id);
+    const provider = await Provider.findById(id).select('+apiToken +apiKey');
     if (!provider) throw new NotFoundError('Provider');
     if (!provider.isActive) throw new BusinessRuleError('Provider is inactive.', 'PROVIDER_INACTIVE');
 
@@ -131,7 +131,7 @@ const getProviderBalance = async (id) => {
 // ─── Get Provider Products (live from API) ─────────────────────────────────────
 
 const getProviderLiveProducts = async (id) => {
-    const provider = await Provider.findById(id);
+    const provider = await Provider.findById(id).select('+apiToken +apiKey');
     if (!provider) throw new NotFoundError('Provider');
     if (!provider.isActive) throw new BusinessRuleError('Provider is inactive.', 'PROVIDER_INACTIVE');
 
@@ -148,7 +148,7 @@ const getProviderLiveProducts = async (id) => {
  * Wraps in a timeout to prevent hanging if the provider is unresponsive.
  */
 const testProviderConnection = async (id) => {
-    const provider = await Provider.findById(id);
+    const provider = await Provider.findById(id).select('+apiToken +apiKey');
     if (!provider) throw new NotFoundError('Provider');
 
     const adapter = getProviderAdapter(provider);
@@ -188,7 +188,7 @@ const testProviderConnection = async (id) => {
  * Calls getProducts() and filters by externalProductId.
  */
 const getProductPrice = async (providerId, externalProductId) => {
-    const provider = await Provider.findById(providerId);
+    const provider = await Provider.findById(providerId).select('+apiToken +apiKey');
     if (!provider) throw new NotFoundError('Provider');
     if (!provider.isActive) throw new BusinessRuleError('Provider is inactive.', 'PROVIDER_INACTIVE');
 
@@ -237,7 +237,7 @@ const getProductPrice = async (providerId, externalProductId) => {
  *   - Other errors → re-thrown so the controller returns an error response
  */
 const checkProviderOrder = async (id, orderId) => {
-    const provider = await Provider.findById(id);
+    const provider = await Provider.findById(id).select('+apiToken +apiKey');
     if (!provider) throw new NotFoundError('Provider');
     if (!provider.isActive) throw new BusinessRuleError('Provider is inactive.', 'PROVIDER_INACTIVE');
     if (!orderId) throw new BusinessRuleError('orderId query parameter is required.', 'MISSING_ORDER_ID');

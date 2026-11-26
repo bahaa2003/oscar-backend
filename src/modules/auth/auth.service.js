@@ -238,22 +238,7 @@ const login = async ({ email, password }) => {
         throw new AuthenticationError('Invalid email or password.');
     }
 
-    // ── Gate 4: Two-Factor Authentication ─────────────────────────────────────
-    if (user.isTwoFactorEnabled) return require('../../shared/utils/loginChallenge')(user);
-
-    // ── 5. Issue full JWT ──────────────────────────────────────────────────────
-    const token = await signToken(user._id, user.role);
-
-    createAuditLog({
-        actorId: user._id,
-        actorRole: ACTOR_ROLES[user.role] ?? user.role,
-        action: USER_ACTIONS.LOGIN_SUCCESS,
-        entityType: ENTITY_TYPES.USER,
-        entityId: user._id,
-        metadata: { email: user.email },
-    });
-
-    return { token, user: user.toSafeObject() };
+    return require('../../shared/utils/loginChallenge')(user);
 };
 
 // ─── verifyEmail ──────────────────────────────────────────────────────────────
@@ -360,19 +345,7 @@ const loginWithGoogle = async (user) => {
         );
     }
 
-    if (user.isTwoFactorEnabled) return require('../../shared/utils/loginChallenge')(user);
-    const token = await signToken(user._id, user.role);
-
-    createAuditLog({
-        actorId: user._id,
-        actorRole: ACTOR_ROLES[user.role] ?? user.role,
-        action: USER_ACTIONS.LOGIN_SUCCESS,
-        entityType: ENTITY_TYPES.USER,
-        entityId: user._id,
-        metadata: { email: user.email, method: 'google-oauth' },
-    });
-
-    return { token, user: user.toSafeObject() };
+    return require('../../shared/utils/loginChallenge')(user);
 };
 
 // ─── generate2FASecret ────────────────────────────────────────────────────────
@@ -474,42 +447,8 @@ const enable2FA = async (userId, code) => {
 const disable2FA = async (userId, { password } = {}) => {
     const user = await User.findById(userId).select('+password');
     if (!user) throw new NotFoundError('User');
-
-    if (!user.isTwoFactorEnabled) {
-        throw new BusinessRuleError(
-            '2FA is not currently enabled on this account.',
-            'NOT_2FA_ENABLED'
-        );
-    }
-
-    // Require at least one proof of identity
-    let verified = false;
-
-    if (password && user.password) {
-        verified = await user.comparePassword(password);
-    }
-
-    if (!verified) {
-        throw new AuthenticationError(
-            'Invalid credentials. Provide a valid password to disable 2FA.'
-        );
-    }
-
-    user.isTwoFactorEnabled = false;
-    user.twoFactorOtp = null;
-    user.twoFactorOtpExpires = null;
-    await user.save();
-
-    createAuditLog({
-        actorId: user._id,
-        actorRole: ACTOR_ROLES[user.role] ?? user.role,
-        action: USER_ACTIONS.TWO_FACTOR_DISABLED,
-        entityType: ENTITY_TYPES.USER,
-        entityId: user._id,
-        metadata: { email: user.email },
-    });
-
-    return { message: '2FA has been successfully disabled.' };
+    void password;
+    throw new BusinessRuleError('Two-factor authentication is required for every account.', 'TWO_FACTOR_REQUIRED');
 };
 
 // ─── verify2FA ────────────────────────────────────────────────────────────────

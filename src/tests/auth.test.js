@@ -326,7 +326,7 @@ describe('[4] Login gates', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('[5] Login success', () => {
-    it('issues a JWT when verified + ACTIVE + correct password', async () => {
+    it('requires email second factor when verified + ACTIVE + correct password', async () => {
         const group = await createGroup({ name: 'Success', percentage: 0 });
         const user = await createCustomer({
             groupId: group._id,
@@ -341,10 +341,12 @@ describe('[5] Login success', () => {
         await fresh.save();
 
         const result = await login({ email: user.email, password: raw });
-        expect(result.token).toBeDefined();
-        expect(typeof result.token).toBe('string');
-        expect(result.token.split('.')).toHaveLength(3);   // JWT has 3 parts
-        expect(result.user.password).toBeUndefined();
+        expect(result.requires2FA).toBe(true);
+        expect(result.tempToken).toBeDefined();
+        expect(typeof result.tempToken).toBe('string');
+        expect(result.tempToken.split('.')).toHaveLength(3);
+        expect(result.token).toBeUndefined();
+        expect((await User.findById(user._id)).isTwoFactorEnabled).toBe(true);
     });
 });
 
@@ -494,6 +496,9 @@ describe('[6] Email OTP 2FA', () => {
 
         expect(result.token).toBeDefined();
         expect(result.token.split('.')).toHaveLength(3);
+        const claims = require('jsonwebtoken').decode(result.token);
+        expect(claims.mfa).toBe(true);
+        expect(claims.exp - claims.iat).toBe(86400);
         expect(result.user.email).toBe(user.email);
 
         const dbUser = await User.findById(user._id)

@@ -133,6 +133,14 @@ describe('[1] Provider Model', () => {
         expect(p.syncInterval).toBe(60);
     });
 
+    it('never includes provider credentials in serialized API objects', async () => {
+        const p = await makeProvider({ apiToken: 'private-token-value' });
+        const json = JSON.stringify(p);
+        expect(json).not.toContain('private-token-value');
+        expect(json).not.toContain('test-key');
+        expect(JSON.parse(json).hasApiToken).toBe(true);
+    });
+
     it('rejects when name is missing', async () => {
         await expect(
             Provider.create({ baseUrl: 'https://example.com' })

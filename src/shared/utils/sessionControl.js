@@ -35,16 +35,16 @@ const install = schema => {
 const validate = (decoded, user, purpose = 'access') => {
     if (!user || user.deletedAt || user.blockedAt || user.status !== 'ACTIVE' || decoded.purpose !== purpose
         || typeof decoded.sv !== 'string' || decoded.sv !== String(user.sessionVersion || '0')
-        || (purpose === 'access' && user.isTwoFactorEnabled && decoded.mfa !== true)) {
+        || (purpose === 'access' && decoded.mfa !== true)) {
         throw new AuthenticationError('Session is no longer valid. Please log in again.');
     }
 };
 const issue = async (userId, extra = {}, mfaVerified = false) => {
     const { User } = require('../../modules/users/user.model');
     const user = await User.findById(userId);
-    if (!user || user.deletedAt || user.blockedAt || user.status !== 'ACTIVE' || (user.isTwoFactorEnabled && !mfaVerified)) throw new AuthenticationError('Login verification required.');
-    return jwt.sign({ ...extra, id: String(user._id), role: user.role, purpose: 'access', sv: String(user.sessionVersion || '0'), mfa: Boolean(user.isTwoFactorEnabled && mfaVerified) }, config.jwt.secret,
-        { algorithm: 'HS256', expiresIn: '15m', jwtid: crypto.randomUUID() });
+    if (!user || user.deletedAt || user.blockedAt || user.status !== 'ACTIVE' || !user.isTwoFactorEnabled || !mfaVerified) throw new AuthenticationError('Login verification required.');
+    return jwt.sign({ ...extra, id: String(user._id), role: user.role, purpose: 'access', sv: String(user.sessionVersion || '0'), mfa: true }, config.jwt.secret,
+        { algorithm: 'HS256', expiresIn: '1d', jwtid: crypto.randomUUID() });
 };
 const exchange = async (tempToken, code) => {
     const { User } = require('../../modules/users/user.model');

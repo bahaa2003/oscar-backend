@@ -22,11 +22,11 @@ const createProvider = async ({ name, baseUrl, apiKey, apiToken, syncInterval, i
 
 const listProviders = async ({ includeInactive = false } = {}) => {
     const filter = includeInactive ? {} : { isActive: true };
-    return Provider.find(filter).sort({ name: 1 });
+    return Provider.find(filter).select('+apiToken +apiKey').sort({ name: 1 });
 };
 
 const getProviderById = async (providerId) => {
-    const p = await Provider.findById(providerId);
+    const p = await Provider.findById(providerId).select('+apiToken +apiKey');
     if (!p) throw new NotFoundError('Provider');
     return p;
 };
@@ -37,11 +37,8 @@ const updateProvider = async (providerId, updates) => {
         Object.entries(updates).filter(([k]) => allowed.includes(k))
     );
 
-    const p = await Provider.findByIdAndUpdate(
-        providerId,
-        { $set: safe },
-        { new: true, runValidators: true }
-    );
+    const p = await Provider.findById(providerId).select('+apiToken +apiKey');
+    if (p) { Object.assign(p, safe); await p.save(); }
     if (!p) throw new NotFoundError('Provider');
     return p;
 };

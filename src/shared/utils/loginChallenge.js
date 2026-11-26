@@ -4,6 +4,12 @@ const jwt = require('jsonwebtoken');
 const config = require('../../config/config');
 
 module.exports = async (user) => {
+    // Require email second factor for every account. Enabling it here also
+    // invalidates any older access tokens through the user session hook.
+    if (!user.isTwoFactorEnabled) {
+        user.isTwoFactorEnabled = true;
+        await user.save();
+    }
     const otp = crypto.randomInt(0, 1000000).toString().padStart(6, '0');
     user.twoFactorOtp = crypto.createHmac('sha256', config.jwt.secret).update(otp).digest('hex');
     user.twoFactorOtpExpires = new Date(Date.now() + 5 * 60 * 1000);

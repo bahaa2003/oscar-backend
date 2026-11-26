@@ -55,6 +55,7 @@ const providerSchema = new mongoose.Schema(
             type: String,
             trim: true,
             default: null,
+            select: false,
         },
 
         /**
@@ -64,6 +65,7 @@ const providerSchema = new mongoose.Schema(
             type: String,
             trim: true,
             default: null,
+            select: false,
         },
 
         isActive: {
@@ -99,6 +101,8 @@ const providerSchema = new mongoose.Schema(
     },
     {
         timestamps: true,
+        toJSON: { transform(_doc, ret) { ret.hasApiToken = Boolean(ret.apiToken || ret.apiKey); delete ret.apiToken; delete ret.apiKey; delete ret.effectiveToken; return ret; } },
+        toObject: { transform(_doc, ret) { ret.hasApiToken = Boolean(ret.apiToken || ret.apiKey); delete ret.apiToken; delete ret.apiKey; delete ret.effectiveToken; return ret; } },
     }
 );
 
