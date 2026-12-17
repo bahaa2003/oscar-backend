@@ -14,6 +14,8 @@ const walletOperationService = require('./modules/wallet/walletOperation.service
 const auditOutboxService = require('./modules/audit/auditOutbox.service');
 
 
+const recoveryPaused = process.env.OSCAR_RECOVERY_PAUSED !== 'false';
+
 const startServer = async () => {
     try {
         // 1. Connect to MongoDB first
@@ -28,9 +30,9 @@ const startServer = async () => {
         await depositService.assertDepositCreditGuardIndexesReady();
 
         // Complete any standalone-Mongo deposit approvals interrupted after their wallet claim.
-        await depositService.resumePendingDepositApprovals();
-        await walletOperationService.recoverPendingWalletOperations();
-        await auditOutboxService.processAuditOutboxBatch({ limit: 500 });
+        if (!recoveryPaused) await depositService.resumePendingDepositApprovals();
+        if (!recoveryPaused) await walletOperationService.recoverPendingWalletOperations();
+        if (!recoveryPaused) await auditOutboxService.processAuditOutboxBatch({ limit: 500 });
 
         // 2. Then start listening
         const server = app.listen(config.port, () => {
@@ -45,14 +47,25 @@ const startServer = async () => {
         });
 
         // 3. Start background cron jobs (skipped in test env)
+        if (recoveryPaused) {
+            console.warn('[Recovery] Background jobs and financial recovery disabled.');
+            fulfillmentJob.start();
+            console.log('[Recovery] Alkasr completion-only polling enabled.');
+
+        } else {
         fulfillmentJob.start();    // every minute  — polls PROCESSING order statuses
         syncProvidersJob.start();  // every 6 hours — syncs provider product catalogues
         depositService.startDepositRecoveryWorker(); // resumes expired standalone deposit-credit leases
         walletOperationService.startWalletOperationRecoveryWorker();
         auditOutboxService.startAuditOutboxWorker();
-        whatsappService.initializeWhatsAppClient().catch((err) => {
-            console.error('[WhatsApp] startup initialization failed:', err.message);
-        });
+        }
+
+        // WhatsApp runs independently of financial recovery.
+        if (process.env.WHATSAPP_ENABLED !== 'false') {
+            whatsappService.initializeWhatsAppClient().catch((err) => {
+                console.error('[WhatsApp] startup initialization failed:', err.message);
+            });
+        }
         if (typeof process.send === 'function') {
             process.send('ready');
         }
@@ -80,7 +93,7 @@ const startServer = async () => {
                     console.warn(`[Fulfillment] ${fulfillmentDrain.pending} order task(s) remain active at shutdown; their wallet operations remain resumable.`);
                 }
                 await Promise.all([
-                    walletOperationService.recoverPendingWalletOperations({ limit: 100 }).catch((err) => console.warn('[Wallet] final recovery pass failed:', err.message)),
+                    !recoveryPaused && walletOperationService.recoverPendingWalletOperations({ limit: 100 }).catch((err) => console.warn('[Wallet] final recovery pass failed:', err.message)),
                     auditOutboxService.stopAuditOutboxWorker({ timeoutMs: 8_000 }),
                 ]);
                 const mongoose = require('mongoose');

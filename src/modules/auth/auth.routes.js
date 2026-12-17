@@ -160,4 +160,31 @@ router.post('/verify-2fa', authLimiter, verify2FAValidation, validate, authContr
 router.post('/google/exchange', authLimiter, require('../../shared/utils/oauthHandoff').exchange);
 router.post('/2fa/disable-google/request', authLimiter, authenticate, require('../../shared/utils/googleMfaDisable').request);
 router.post('/2fa/disable-google/confirm', authLimiter, authenticate, require('../../shared/utils/googleMfaDisable').confirm);
+const refreshSessions = require('../../shared/utils/refreshSession');
+const catchAsync = require('../../shared/utils/catchAsync');
+
+const refreshLimiter = require('express-rate-limit')({
+    windowMs: 15 * 60 * 1000,
+    max: 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+        success: false,
+        code: 'REFRESH_RATE_LIMIT_EXCEEDED',
+        message: 'Please retry session refresh later.'
+    }
+});
+
+router.post('/refresh', refreshLimiter, catchAsync(async (req, res) => {
+    const result = await refreshSessions.refresh(req.body?.refreshToken);
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true, data: result });
+}));
+
+router.post('/logout', catchAsync(async (req, res) => {
+    await refreshSessions.revoke(req.body?.refreshToken);
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true });
+}));
+
 module.exports = router;

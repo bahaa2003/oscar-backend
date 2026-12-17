@@ -105,7 +105,7 @@ const refundFailedOrder = async (order) => {
     }
 };
 const { getProviderAdapter } = require('../providers/adapters/adapter.factory');
-const Provider = require('../providers/provider.model');
+const { Provider } = require('../providers/provider.model');
 const { Product } = require('../products/product.model');
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -164,8 +164,9 @@ const executeOrderInternal = async (orderId, provider = null, auditContext = nul
             if (!productProviderId) {
                 throw new Error('Product has no Provider linked.');
             }
-            const providerDoc = await Provider.findById(productProviderId);
-            if (!providerDoc) {
+            const providerDoc = await Provider.findById(productProviderId)
+                .select('+apiToken +apiKey');
+            if (!providerDoc || providerDoc.deletedAt) {
                 throw new Error(`Provider ${productProviderId} not found in DB.`);
             }
             if (!providerDoc.isActive) {
@@ -807,7 +808,15 @@ const pollProcessingOrders = async (providerOverride = null) => {
     const stats = { checked: 0, completed: 0, failed: 0, pending: 0, manualReview: 0, errors: [] };
 
     // ── 1. Fetch all PROCESSING automatic orders with a provider-side ID ──────
+    const restrictedPolling =
+        process.env.OSCAR_RECOVERY_PAUSED !== 'false';
+
     const processingOrders = await Order.find({
+        ...(restrictedPolling ? {
+            providerCode: 'alkasr-vip',
+            refunded: false,
+            retryCount: { $lt: MAX_RETRY_COUNT }
+        } : {}),
         status: ORDER_STATUS.PROCESSING,
         executionType: ORDER_EXECUTION_TYPES.AUTOMATIC,
         providerOrderId: { $ne: null },
@@ -906,6 +915,12 @@ const pollProcessingOrders = async (providerOverride = null) => {
             }
 
             try {
+                if (restrictedPolling &&
+                    statusResult.providerStatus !== 'Completed') {
+                    stats.pending++;
+                    continue;
+                }
+
                 const { action } = await processOrderStatusResult(order, statusResult);
                 if (action === 'completed') stats.completed++;
                 else if (action === 'failed') stats.failed++;
@@ -954,7 +969,7 @@ const pollProcessingOrders = async (providerOverride = null) => {
                     { name: { $regex: `^${_escapeRegex(code)}$`, $options: 'i' } },
                 ],
                 isActive: true,
-            });
+            }).select('+apiToken +apiKey');
 
             if (!providerDoc) {
                 console.warn(

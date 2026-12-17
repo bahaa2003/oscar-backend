@@ -127,6 +127,13 @@ const disable2FA = catchAsync(async (req, res) => {
 const verify2FA = catchAsync(async (req, res) => {
     const { tempToken, code } = req.body;
     const result = await authService.verify2FA(tempToken, code);
+
+    if (result.token) {
+        const refreshToken = await require('../../shared/utils/refreshSession').create(result.token);
+        if (refreshToken) result.refreshToken = refreshToken;
+    }
+
+    res.set('Cache-Control', 'no-store');
     sendSuccess(res, result, 'Logged in successfully.');
 });
 

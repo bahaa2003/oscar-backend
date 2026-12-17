@@ -95,22 +95,9 @@ const endSessionQuietly = (session) => {
     }
 };
 
-const notifyAdminOrderCreated = ({ order, userId, productName, quantity }) => {
-    try {
-        (async () => {
-            const user = await User.findById(userId).select('name email').lean();
-            const orderRef = order?.displayId || order?.orderNumber || order?._id;
-            const userName = user?.name || user?.email || userId;
-
-            await whatsappService.sendAdminNotification(
-                `📦 *طلب جديد!*\nرقم: ${orderRef}\nالمستخدم: ${userName}\nالمنتج: ${productName}\nالكمية: ${quantity}`
-            );
-        })().catch((err) => {
-            console.error('WhatsApp Notification failed:', err.message);
-        });
-    } catch (err) {
-        console.error('WhatsApp Notification failed:', err.message);
-    }
+const notifyAdminOrderCreated = ({ order }) => {
+    void require('../notifications/orderWhatsapp.service')
+        .notify(order, 'CREATED');
 };
 
 const DYNAMIC_INPUT_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

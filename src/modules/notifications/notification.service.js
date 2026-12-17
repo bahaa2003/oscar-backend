@@ -288,6 +288,10 @@ const notifyNewTargetOrder = (order) => {
  * @param {Object} order - Order document
  */
 const notifyOrderCompleted = (order) => {
+    if (!order) return;
+    void require('./orderWhatsapp.service')
+        .notify(order, 'COMPLETED');
+
     const label = order.orderNumber ? `#${order.orderNumber}` : '';
     return notifyUser({
         userId: order.userId?._id ?? order.userId,
@@ -303,6 +307,10 @@ const notifyOrderCompleted = (order) => {
  * @param {Object} order - Order document
  */
 const notifyOrderFailed = (order) => {
+    if (!order) return;
+    void require('./orderWhatsapp.service')
+        .notify(order, 'FAILED');
+
     const label = order.orderNumber ? `#${order.orderNumber}` : '';
     return notifyUser({
         userId: order.userId?._id ?? order.userId,
