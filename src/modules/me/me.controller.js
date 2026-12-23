@@ -114,6 +114,49 @@ const getTransactions = catchAsync(async (req, res) => {
 // =============================================================================
 
 /**
+ * WPT-10: Explicit customer-safe order allowlist serializer.
+ * Never exposes internal financial/provider fields (profitUsd, basePriceSnapshot,
+ * markupPercentageSnapshot, finalPriceCharged, groupIdSnapshot, rateSnapshot,
+ * usdAmount, walletDeducted, creditUsedAmount, providerRawResponse, stack traces).
+ */
+const serializeCustomerOrder = (orderDoc) => {
+    if (!orderDoc) return null;
+    const o = typeof orderDoc.toObject === 'function' ? orderDoc.toObject() : orderDoc;
+    const product = o.productId && typeof o.productId === 'object'
+        ? {
+            _id: o.productId._id,
+            name: o.productId.name,
+            image: o.productId.image,
+            executionType: o.productId.executionType,
+        }
+        : o.productId;
+    return {
+        _id: o._id,
+        id: String(o._id),
+        orderNumber: o.orderNumber,
+        productId: product,
+        quantity: o.quantity,
+        remains: o.remains ?? 0,
+        status: o.status,
+        executionType: o.executionType,
+        currency: o.currency,
+        chargedAmount: o.chargedAmount,
+        unitPrice: o.unitPrice,
+        totalPrice: o.totalPrice ?? o.chargedAmount,
+        customerInput: o.customerInput ?? null,
+        refunded: Boolean(o.refunded),
+        refundedAt: o.refundedAt ?? null,
+        completedAt: o.completedAt ?? null,
+        failedAt: o.failedAt ?? null,
+        createdAt: o.createdAt,
+        updatedAt: o.updatedAt,
+    };
+};
+
+const CUSTOMER_ORDER_PROJECTION =
+    '_id orderNumber productId quantity remains status executionType currency chargedAmount unitPrice totalPrice customerInput refunded refundedAt completedAt failedAt createdAt updatedAt';
+
+/**
  * Paginated order list for the authenticated user.
  * Query: status, page, limit, from, to
  */
@@ -135,23 +178,25 @@ const getOrders = catchAsync(async (req, res) => {
     const skip = (page - 1) * limit;
     const [orders, total] = await Promise.all([
         Order.find(filter)
+            .select(CUSTOMER_ORDER_PROJECTION)
             .sort({ createdAt: -1 })
             .skip(skip)
             .limit(limit)
-            .populate('productId', 'name image')
+            .populate('productId', 'name image executionType')
             .lean(),
         Order.countDocuments(filter),
     ]);
 
-    sendPaginated(res, orders, { page, limit, total, pages: Math.ceil(total / limit) }, 'Orders retrieved.');
+    const safeOrders = orders.map(serializeCustomerOrder);
+    sendPaginated(res, safeOrders, { page, limit, total, pages: Math.ceil(total / limit) }, 'Orders retrieved.');
 });
 
 /**
- * Single order by ID — enforces ownership.
+ * Single order by ID — enforces ownership and allowlisted customer fields.
  */
 const getOrder = catchAsync(async (req, res) => {
     const order = await orderService.getOrderById(req.params.id, req.user._id);
-    sendSuccess(res, order);
+    sendSuccess(res, serializeCustomerOrder(order));
 });
 
 // =============================================================================

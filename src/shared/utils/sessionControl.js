@@ -56,7 +56,7 @@ const exchange = async (tempToken, code) => {
     await User.updateOne({ _id: user._id, twoFactorOtpExpires: { $lte: new Date() } }, { $set: { twoFactorOtp: null, twoFactorOtpExpires: null } });
     const filter = { _id: user._id, sessionVersion: decoded.sv, isTwoFactorEnabled: true, deletedAt: null, status: 'ACTIVE', twoFactorOtp: { $ne: null }, twoFactorOtpExpires: { $gt: new Date() }, twoFactorAttempts: { $lt: 5 } };
     const attempt = await User.findOneAndUpdate(filter, { $inc: { twoFactorAttempts: 1 } }, { new: true }).select('+twoFactorOtp');
-    const hash = crypto.createHmac('sha256', config.jwt.secret).update(String(code).trim()).digest('hex');
+    const hash = crypto.createHmac('sha256', config.security.otpHmacSecret).update(String(code).trim()).digest('hex');
     if (!attempt || attempt.twoFactorOtp !== hash) throw new AuthenticationError('Invalid or expired 2FA code.');
     // At most one request can consume a matching unexpired challenge.
     const consumed = await User.findOneAndUpdate({ ...filter, twoFactorAttempts: { $lte: 5 }, twoFactorOtp: hash }, { $set: { twoFactorOtp: null, twoFactorOtpExpires: null } }, { new: true });

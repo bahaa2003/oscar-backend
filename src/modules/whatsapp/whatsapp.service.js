@@ -609,6 +609,19 @@ const sendWhatsAppMessage = async (phone, message) => {
     if (!safeMessage) throw new Error('WhatsApp notification message cannot be empty.');
     return client.sendMessage(chatId, safeMessage);
 };
+/**
+ * WPT-13: Sanitize user-controlled values before interpolating into WhatsApp
+ * notification templates to prevent line/markdown injection.
+ */
+const sanitizeWhatsAppField = (value, maxLength = 120) => {
+    return String(value ?? '')
+        .replace(/[\r\n\t\x00-\x1F\x7F]+/g, ' ')
+        .replace(/[*_~`]/g, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+        .slice(0, maxLength);
+};
+
 const sendAdminNotification = async (message) => {
     const stored = await Setting.findOne({ key: 'adminNotificationWhatsApp' }).select('value').lean();
     const rawNumber = String(stored?.value || process.env.ADMIN_NOTIFICATION_NUMBER || '').trim();
@@ -621,12 +634,16 @@ const sendAdminNotification = async (message) => {
     if (!client || currentState !== WHATSAPP_STATE.CONNECTED) {
         throw new Error('WhatsApp client is not connected.');
     }
-    const safeMessage = String(message || '').trim();
+    const safeMessage = String(message || '')
+        .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+        .trim()
+        .slice(0, 1500);
     if (!safeMessage) throw new Error('WhatsApp notification message cannot be empty.');
     return client.sendMessage(`${digits}@c.us`, safeMessage);
 };
 module.exports = {
     WHATSAPP_STATE,
+    sanitizeWhatsAppField,
     AUTH_DATA_PATH,
     CLIENT_ID,
     SESSION_DIR,

@@ -95,12 +95,19 @@ const registry = new Map([
  * @returns {BaseProviderAdapter}
  */
 const getAdapter = (provider, adapterOptions = {}) => {
-    const bySlug = (provider.slug ?? '').toLowerCase().trim();
-    const byName = (provider.name ?? '').toLowerCase().trim();
+    const bySlug = (provider?.slug ?? '').toLowerCase().trim();
+    const byName = (provider?.name ?? '').toLowerCase().trim();
 
-    const AdapterClass = registry.get(bySlug)
-        ?? registry.get(byName)
-        ?? MockProviderAdapter;
+    const AdapterClass = registry.get(bySlug) ?? registry.get(byName);
+    if (!AdapterClass) {
+        const isProd = process.env.NODE_ENV === 'production';
+        if (isProd || adapterOptions.strict) {
+            throw new Error(
+                `UNSUPPORTED_PROVIDER: No adapter registered for slug="${bySlug}" / name="${byName}".`
+            );
+        }
+        return new MockProviderAdapter(provider, adapterOptions);
+    }
 
     return new AdapterClass(provider, adapterOptions);
 };
@@ -109,21 +116,26 @@ const getAdapter = (provider, adapterOptions = {}) => {
  * getProviderAdapter — canonical alias for getAdapter.
  * Use this in new code; getAdapter is kept for backward compat with sync.service.js.
  *
- * @throws {Error} 'UNSUPPORTED_PROVIDER' if slug/name is unknown AND strict=true
+ * WPT-12: Fails closed in production (never silently falls back to MockProviderAdapter).
+ *
+ * @throws {Error} 'UNSUPPORTED_PROVIDER' if slug/name is unknown in production or strict=true
  *
  * @param {Object}  provider
  * @param {Object}  [options]
- * @param {boolean} [options.strict=false] — throw instead of falling back to mock
+ * @param {boolean} [options.strict] — defaults to true in production, false in dev/test
  * @returns {BaseProviderAdapter}
  */
 const getProviderAdapter = (provider, options = {}) => {
-    const bySlug = (provider.slug ?? '').toLowerCase().trim();
-    const byName = (provider.name ?? '').toLowerCase().trim();
+    const bySlug = (provider?.slug ?? '').toLowerCase().trim();
+    const byName = (provider?.name ?? '').toLowerCase().trim();
+    const strict = options.strict !== undefined
+        ? Boolean(options.strict)
+        : process.env.NODE_ENV === 'production';
 
     const AdapterClass = registry.get(bySlug) ?? registry.get(byName);
 
     if (!AdapterClass) {
-        if (options.strict) {
+        if (strict) {
             throw new Error(
                 `UNSUPPORTED_PROVIDER: No adapter registered for slug="${bySlug}" / name="${byName}".`
             );

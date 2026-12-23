@@ -151,9 +151,9 @@ router.patch('/users/:id/reject', requirePermission('CONFIRM_ACCOUNTS'), usersCt
 router.patch('/users/:id/restore', requirePermission('MANAGE_USERS'), usersCtrl.restoreUser);
 // Phase 4 gap-bridged routes
 router.patch('/users/:id/role', adminOnly, validateBody(schemas.updateUserRole), usersCtrl.updateUserRole);
-router.patch('/users/:id/currency', requirePermission('MANAGE_USERS'), validateBody(schemas.updateUserCurrency), usersCtrl.updateUserCurrency);
-router.patch('/users/:id/credit-limit', requirePermission('MANAGE_USERS'), validateBody(schemas.updateCreditLimit), usersCtrl.updateUserCreditLimit);
-router.post('/users/:id/reset-password', requirePermission('MANAGE_USERS'), validateBody(schemas.resetUserPassword), usersCtrl.resetUserPassword);
+router.patch('/users/:id/currency', adminOnly, validateBody(schemas.updateUserCurrency), usersCtrl.updateUserCurrency);
+router.patch('/users/:id/credit-limit', adminOnly, validateBody(schemas.updateCreditLimit), usersCtrl.updateUserCreditLimit);
+router.post('/users/:id/reset-password', adminOnly, validateBody(schemas.resetUserPassword), usersCtrl.resetUserPassword);
 router.patch('/users/:id/avatar', requirePermission('MANAGE_USERS'), avatarUpload.single('avatar'), usersCtrl.updateUserAvatar);
 router.patch('/users/:id/permissions', adminOnly, validateBody(schemas.updateUserPermissions), usersCtrl.updateUserPermissions);
 
@@ -208,12 +208,12 @@ router.post('/wallet-operations/:id/recover', requirePermission('MANAGE_WALLET')
     sendSuccess(res, result, 'Wallet recovery attempt completed');
 }));
 
-router.get('/wallets', requirePermission('MANAGE_WALLET'), walletCtrl.listWallets);
-router.get('/wallets/:userId/transactions', requirePermission('MANAGE_WALLET'), walletCtrl.getTransactionHistory);
-router.post('/wallets/:userId/add', requirePermission('MANAGE_WALLET'), walletLimiter, validateBody(schemas.walletAdjustment), walletCtrl.addFunds);
-router.post('/wallets/:userId/deduct', requirePermission('MANAGE_WALLET'), walletLimiter, validateBody(schemas.walletAdjustment), walletCtrl.deductFunds);
-router.put('/wallets/:userId/set', requirePermission('MANAGE_WALLET'), walletLimiter, validateBody(schemas.walletSetBalance), walletCtrl.setBalance);
-router.get('/wallets/:userId', requirePermission('MANAGE_WALLET'), walletCtrl.getWallet);
+router.get('/wallets', requirePermission('VIEW_WALLET'), walletCtrl.listWallets);
+router.get('/wallets/:userId/transactions', adminOnly, walletCtrl.getTransactionHistory);
+router.post('/wallets/:userId/add', adminOnly, walletLimiter, validateBody(schemas.walletAdjustment), walletCtrl.addFunds);
+router.post('/wallets/:userId/deduct', adminOnly, walletLimiter, validateBody(schemas.walletAdjustment), walletCtrl.deductFunds);
+router.put('/wallets/:userId/set', adminOnly, walletLimiter, validateBody(schemas.walletSetBalance), walletCtrl.setBalance);
+router.get('/wallets/:userId', requirePermission('VIEW_WALLET'), walletCtrl.getWallet);
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // CATEGORIES  (Phase 4b gap-bridged module)
@@ -295,13 +295,19 @@ router.get('/groups', requirePermission('MANAGE_GROUPS'), catchAsync(async (req,
     sendSuccess(res, { groups }, 'Groups retrieved');
 }));
 
-router.post('/groups', requirePermission('MANAGE_GROUPS'), validateBody(schemas.createGroup), catchAsync(async (req, res) => {
+router.post('/groups', adminOnly, validateBody(schemas.createGroup), catchAsync(async (req, res) => {
     const { name, percentage, billingMode } = req.body;
     const group = await groupSvc.createGroup({ name, percentage, billingMode });
     res.status(201).json({ success: true, message: 'Group created', data: { group } });
 }));
 
-router.patch('/groups/:id', requirePermission('MANAGE_GROUPS'), validateBody(schemas.updateGroup), catchAsync(async (req, res) => {
+router.patch('/groups/:id', requirePermission('MANAGE_GROUPS'), (req, _res, next) => {
+    if (req.user?.role !== 'ADMIN' && (Object.hasOwn(req.body || {}, 'percentage') || Object.hasOwn(req.body || {}, 'billingMode'))) {
+        const { AuthorizationError } = require('../../shared/errors/AppError');
+        return next(new AuthorizationError('Sensitive group pricing changes (percentage, billingMode) require an administrator.'));
+    }
+    return next();
+}, validateBody(schemas.updateGroup), catchAsync(async (req, res) => {
     const { name, percentage, isActive, billingMode } = req.body;
     const group = await groupSvc.updateGroup(req.params.id, {
         name,
@@ -312,7 +318,7 @@ router.patch('/groups/:id', requirePermission('MANAGE_GROUPS'), validateBody(sch
     sendSuccess(res, { group }, 'Group updated');
 }));
 
-router.delete('/groups/:id', requirePermission('MANAGE_GROUPS'), catchAsync(async (req, res) => {
+router.delete('/groups/:id', adminOnly, catchAsync(async (req, res) => {
     const group = await groupSvc.deleteGroup(req.params.id);
     sendSuccess(res, { group }, 'Group deleted');
 }));

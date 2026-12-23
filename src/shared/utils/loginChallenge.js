@@ -11,7 +11,7 @@ module.exports = async (user) => {
         await user.save();
     }
     const otp = crypto.randomInt(0, 1000000).toString().padStart(6, '0');
-    user.twoFactorOtp = crypto.createHmac('sha256', config.jwt.secret).update(otp).digest('hex');
+    user.twoFactorOtp = crypto.createHmac('sha256', config.security.otpHmacSecret).update(otp).digest('hex');
     user.twoFactorOtpExpires = new Date(Date.now() + 5 * 60 * 1000);
     user.twoFactorAttempts = 0;
     user.sessionVersion = String(user.sessionVersion || '0');

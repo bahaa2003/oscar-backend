@@ -1,5 +1,7 @@
 'use strict';
 
+const crypto = require('node:crypto');
+
 /**
  * Centralized application configuration.
  * All environment variable access should go through this file.
@@ -35,6 +37,14 @@ const config = {
     jwt: {
         secret: process.env.JWT_SECRET,
         expiresIn: process.env.JWT_EXPIRES_IN || '7d',
+    },
+
+    // WPT-17: Dedicated OTP HMAC secret separated from JWT signing key.
+    security: {
+        otpHmacSecret: process.env.OTP_HMAC_SECRET
+            || (process.env.JWT_SECRET
+                ? crypto.createHmac('sha256', process.env.JWT_SECRET).update('oscar-otp-hmac-key-v1').digest('hex')
+                : undefined),
     },
 
     bcrypt: {
@@ -104,8 +114,17 @@ if (missing.length > 0) {
     throw new Error(`Missing required environment variables: ${missing.join(', ')}`);
 }
 
-if (config.env === 'production' && Buffer.byteLength(String(config.jwt.secret || '')) < 32) {
-    throw new Error('JWT secret must contain at least 32 bytes in production.');
+if (config.env === 'production') {
+    if (Buffer.byteLength(String(config.jwt.secret || '')) < 32) {
+        throw new Error('JWT secret must contain at least 32 bytes in production.');
+    }
+    if (process.env.OTP_HMAC_SECRET && process.env.OTP_HMAC_SECRET === process.env.JWT_SECRET) {
+        throw new Error('OTP_HMAC_SECRET must be distinct from JWT_SECRET in production.');
+    }
+    const rawOrigins = String(process.env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (rawOrigins.includes('*')) {
+        throw new Error('Wildcard (*) is not permitted in ALLOWED_ORIGINS in production.');
+    }
 }
 
 module.exports = config;

@@ -49,7 +49,7 @@ app.use(helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
     crossOriginEmbedderPolicy: false,
 }));
-// ── CORS ──────────────────────────────────────────────────────────────────────
+// ── CORS (WPT-16: never allow wildcard '*' with credentials) ──────────────────
 const getAllowedOrigins = () => {
     if (config.env === 'production') {
         const raw = process.env.ALLOWED_ORIGINS;
@@ -60,9 +60,19 @@ const getAllowedOrigins = () => {
                 'Set ALLOWED_ORIGINS to a comma-separated list of allowed origins.'
             );
         }
-        return raw.split(',').map((s) => s.trim()).filter(Boolean);
+        const origins = raw.split(',').map((s) => s.trim()).filter(Boolean);
+        if (origins.includes('*')) {
+            throw new Error('[SECURITY] Wildcard (*) origin is forbidden in production CORS.');
+        }
+        return origins;
     }
-    return '*'; // development / test — allow all
+    const configured = String(config.cors.allowedOrigins || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter((s) => s && s !== '*');
+    return configured.length > 0
+        ? configured
+        : ['http://localhost:3000', 'http://127.0.0.1:3000', 'http://localhost:5173', 'http://127.0.0.1:5173'];
 };
 
 app.use(

@@ -175,8 +175,8 @@ class IbraAdapter extends BaseProviderAdapter {
      * { success: false } so fulfillment can mark/refund safely.
      */
     async placeOrder(params = {}) {
-        const productId = params.productId ?? params.externalProductId;
-        const qty = params.qty ?? params.quantity ?? params.amount;
+        const productId = params.externalProductId ?? params.productId;
+        const qty = params.quantity ?? params.qty ?? params.amount;
         const orderUuid = params.order_uuid
             ?? params.orderUuid
             ?? params.referenceId

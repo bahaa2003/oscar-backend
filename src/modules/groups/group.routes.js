@@ -13,6 +13,16 @@ const authenticate = require('../../shared/middlewares/authenticate');
 const authorize = require('../../shared/middlewares/authorize');
 const requirePermission = require('../../shared/middlewares/requirePermission');
 
+const { AuthorizationError } = require('../../shared/errors/AppError');
+
+const requireAdminForSensitiveGroupPricing = (req, _res, next) => {
+    if (req.user?.role === 'ADMIN') return next();
+    if (Object.hasOwn(req.body || {}, 'percentage') || Object.hasOwn(req.body || {}, 'billingMode')) {
+        return next(new AuthorizationError('Sensitive group pricing changes (percentage, billingMode) require an administrator.'));
+    }
+    return next();
+};
+
 const router = Router();
 
 // All group routes require authentication + ADMIN role
@@ -27,7 +37,7 @@ router.use(authenticate, authorize('ADMIN', 'SUPERVISOR'));
  */
 router.post(
     '/',
-    requirePermission('MANAGE_GROUPS'),
+    authorize('ADMIN'),
     createGroupValidation, validate,
     groupController.createGroup
 );
@@ -54,6 +64,7 @@ router.get('/:id', requirePermission('MANAGE_GROUPS'), groupController.getGroup)
 router.patch(
     '/:id',
     requirePermission('MANAGE_GROUPS'),
+    requireAdminForSensitiveGroupPricing,
     updateGroupValidation, validate,
     groupController.updateGroup
 );
@@ -66,7 +77,7 @@ router.patch(
  */
 router.patch(
     '/:id/percentage',
-    requirePermission('MANAGE_GROUPS'),
+    authorize('ADMIN'),
     updatePercentageValidation, validate,
     groupController.updateGroupPercentage
 );

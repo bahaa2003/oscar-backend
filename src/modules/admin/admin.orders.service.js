@@ -8,6 +8,37 @@
 
 const mongoose = require('mongoose');
 const { Order, ORDER_STATUS } = require('../orders/order.model');
+const { WalletTransaction, TRANSACTION_TYPES } = require('../wallet/walletTransaction.model');
+const { stripReservedProviderKeys } = require('../orders/orderFields.validator');
+
+/**
+ * Compute authoritative ledger totals for an order from WalletTransaction.
+ * Returns { debited, refunded, netRefundable } in the ledger's recorded units.
+ */
+const getOrderLedgerSummary = async (orderId) => {
+    const txs = await WalletTransaction.find({ reference: orderId })
+        .select('type amount description')
+        .lean();
+    let debited = 0;
+    let refunded = 0;
+    let reDebited = 0;
+    for (const tx of txs) {
+        const amt = Number(tx.amount || 0);
+        if (!Number.isFinite(amt) || amt <= 0) continue;
+        if (tx.type === TRANSACTION_TYPES.DEBIT) {
+            if (typeof tx.description === 'string' && tx.description.includes('forced completion re-deduction')) {
+                reDebited += amt;
+            } else {
+                debited += amt;
+            }
+        } else if (tx.type === TRANSACTION_TYPES.REFUND) {
+            refunded += amt;
+        }
+    }
+    const netRefunded = Math.max(0, parseFloat((refunded - reDebited).toFixed(2)));
+    const netRefundable = Math.max(0, parseFloat((debited - netRefunded).toFixed(2)));
+    return { debited, refunded, reDebited, netRefunded, netRefundable, txCount: txs.length };
+};
 const { markOrderAsFailed, processOrderRefund } = require('../orders/order.service');
 const { forcedDebitWallet } = require('../wallet/wallet.service');
 const { getProviderAdapter } = require('../providers/adapters/adapter.factory');
@@ -140,42 +171,72 @@ const retryOrder = async (orderId, adminId, auditContext = null) => {
         );
     }
 
+    // WPT-06: Refuse to re-dispatch orders that have already been refunded
+    // (checked against both Order flags and authoritative WalletTransaction ledger).
+    const ledger = await getOrderLedgerSummary(order._id);
+    if (order.refunded === true || order.refundedAt !== null || ledger.netRefunded > 0) {
+        throw new BusinessRuleError(
+            'Cannot retry an order that has already been refunded without re-charging the customer.',
+            'ORDER_ALREADY_REFUNDED'
+        );
+    }
+
     const providerDoc = order.productId?.provider;
     if (!providerDoc) {
         throw new BusinessRuleError('No provider linked to this order\'s product.', 'NO_PROVIDER');
     }
 
     const adapter = getProviderAdapter(providerDoc);
-    const externalProductId = order.providerProductId ?? order.externalProductId;
+    const externalProductId = order.providerProductId ?? order.externalProductId ?? order.productId?.externalProductId;
     if (!externalProductId) {
         throw new BusinessRuleError('Order has no externalProductId — cannot retry.', 'NO_EXTERNAL_ID');
     }
 
-    // Place the order at the provider
+    // Atomically transition FAILED -> PROCESSING before dispatching so concurrent
+    // retries or refunds cannot race.
+    const claimed = await Order.findOneAndUpdate(
+        {
+            _id: order._id,
+            status: ORDER_STATUS.FAILED,
+            refunded: { $ne: true },
+            refundedAt: null,
+        },
+        {
+            $set: { status: ORDER_STATUS.PROCESSING },
+            $inc: { retryCount: 1 },
+        },
+        { new: true }
+    );
+    if (!claimed) {
+        throw new BusinessRuleError(
+            'Order state changed concurrently and cannot be retried.',
+            'RETRY_CONFLICT'
+        );
+    }
+
+    // Place the order at the provider with sanitized customer fields and server-trusted params last
+    const safeCustomerFields = stripReservedProviderKeys(order.customerInput?.values ?? {});
     const providerResult = await adapter.placeOrder({
-        productId: externalProductId,
+        ...safeCustomerFields,
+        externalProductId,
         quantity: order.quantity,
-        playerData: order.orderFieldsValues ?? {},
     });
 
-    // Update order with new provider reference
-    order.status = ORDER_STATUS.PROCESSING;
-    order.providerOrderId = providerResult.orderId ?? order.providerOrderId;
-    order.retryCount = (order.retryCount ?? 0) + 1;
-    await order.save();
+    claimed.providerOrderId = providerResult.providerOrderId ?? providerResult.orderId ?? claimed.providerOrderId;
+    await claimed.save();
 
     createAuditLog({
         actorId: ctx.actorId,
         actorRole: ctx.actorRole,
         action: ADMIN_ACTIONS.ORDER_RETRIED,
         entityType: ENTITY_TYPES.ORDER,
-        entityId: order._id,
-        metadata: { orderId, providerOrderId: order.providerOrderId, retryCount: order.retryCount },
+        entityId: claimed._id,
+        metadata: { orderId, providerOrderId: claimed.providerOrderId, retryCount: claimed.retryCount },
         ipAddress: ctx.ipAddress,
         userAgent: ctx.userAgent,
     });
 
-    return order;
+    return claimed;
 };
 
 // ─── Manual Refund ────────────────────────────────────────────────────────
@@ -208,6 +269,24 @@ const refundOrder = async (orderId, adminId, remains = 0, auditContext = null) =
         if (order.refundedAt) {
             throw new BusinessRuleError('Order is already in a refunded state.', 'ALREADY_REFUNDED');
         }
+    }
+
+    // WPT-05: Tie refund eligibility to actual WalletTransaction ledger and
+    // block refunding COMPLETED orders when no refundable ledger balance exists.
+    const ledger = await getOrderLedgerSummary(order._id);
+    if (order.status === ORDER_STATUS.COMPLETED) {
+        if (ledger.debited <= 0 || ledger.netRefundable <= 0) {
+            throw new BusinessRuleError(
+                'Cannot refund a COMPLETED order with no refundable balance in the financial ledger.',
+                'NO_REFUNDABLE_AMOUNT'
+            );
+        }
+    }
+    if (ledger.txCount > 0 && ledger.netRefundable <= 0) {
+        throw new BusinessRuleError(
+            'Order has no remaining refundable balance in the financial ledger.',
+            'NO_REFUNDABLE_AMOUNT'
+        );
     }
 
     const remainsCount = parseInt(remains, 10) || 0;
@@ -387,19 +466,19 @@ const completeOrder = async (orderId, adminId, auditContext = null) => {
 
     const before = order.status;
 
-    // ── Forced-completion path ────────────────────────────────────────────
-    // If the order was previously refunded (FAILED / PARTIAL / CANCELED),
-    // the user has already received their money back. The admin is explicitly
-    // overriding — we must re-deduct the original amount unconditionally,
-    // even if it drives the wallet into debt.
+    // ── Forced-completion path (WPT-07) ───────────────────────────────────
+    // Compute the exact net refunded amount from the WalletTransaction ledger
+    // instead of blindly re-deducting the full chargedAmount (which over-charges
+    // after partial refunds or unrefunded FAILED/CANCELED orders).
     const wasRefunded = order.refunded === true ||
         [ORDER_STATUS.FAILED, ORDER_STATUS.PARTIAL, ORDER_STATUS.CANCELED].includes(order.status);
+    let actualReDeducted = 0;
 
     if (wasRefunded) {
-        // Determine the exact amount to re-deduct:
-        //   chargedAmount is the total the user originally paid.
-        //   Fall back to walletDeducted for legacy orders.
-        const reDeductAmount = Number(order.chargedAmount || order.walletDeducted || 0);
+        const ledger = await getOrderLedgerSummary(order._id);
+        const reDeductAmount = ledger.txCount > 0
+            ? ledger.netRefunded
+            : (order.refunded === true ? Number(order.chargedAmount || order.walletDeducted || 0) : 0);
 
         if (reDeductAmount > 0) {
             await forcedDebitWallet({
@@ -410,6 +489,7 @@ const completeOrder = async (orderId, adminId, auditContext = null) => {
                 actorId: ctx.actorId,
                 actorRole: ctx.actorRole,
             });
+            actualReDeducted = reDeductAmount;
         }
 
         // Clear the refund flags so the order is in a clean completed state
@@ -427,10 +507,11 @@ const completeOrder = async (orderId, adminId, auditContext = null) => {
         entityType: ENTITY_TYPES.ORDER,
         entityId: order._id,
         metadata: {
-            action: wasRefunded ? 'forced_complete_with_rededuction' : 'manual_complete',
+            action: actualReDeducted > 0 ? 'forced_complete_with_rededuction' : 'manual_complete',
             previousStatus: before,
             newStatus: ORDER_STATUS.COMPLETED,
-            reDeducted: wasRefunded,
+            reDeducted: actualReDeducted > 0,
+            reDeductedAmount: actualReDeducted,
         },
         ipAddress: ctx.ipAddress,
         userAgent: ctx.userAgent,

@@ -42,6 +42,24 @@ router.get(
     productController.getProduct
 );
 
+const SENSITIVE_PRODUCT_PRICING_FIELDS = [
+    'manualPriceAdjustment',
+    'enableManualPrice',
+    'basePrice',
+    'pricingMode',
+    'markupType',
+    'markupValue',
+];
+
+const requireAdminForProductPricing = (req, _res, next) => {
+    if (req.user?.role === 'ADMIN') return next();
+    if (SENSITIVE_PRODUCT_PRICING_FIELDS.some((field) => Object.hasOwn(req.body || {}, field))) {
+        const { AuthorizationError } = require('../../shared/errors/AppError');
+        return next(new AuthorizationError('Sensitive product pricing changes require an administrator.'));
+    }
+    return next();
+};
+
 // ─── Admin only ───────────────────────────────────────────────────────────────
 
 /**
@@ -52,6 +70,7 @@ router.get(
 router.post(
     '/',
     authenticate, authorize('ADMIN', 'SUPERVISOR'), requirePermission('MANAGE_PRODUCTS'),
+    requireAdminForProductPricing,
     createProductValidation, validate,
     productController.createProduct
 );
@@ -67,6 +86,7 @@ router.post(
 router.post(
     '/publish',
     authenticate, authorize('ADMIN', 'SUPERVISOR'), requirePermission('MANAGE_PRODUCTS'),
+    requireAdminForProductPricing,
     publishProductValidation, validate,
     productController.publishProduct
 );
@@ -79,6 +99,7 @@ router.post(
 router.patch(
     '/:id',
     authenticate, authorize('ADMIN', 'SUPERVISOR'), requirePermission('MANAGE_PRODUCTS'),
+    requireAdminForProductPricing,
     updateProductValidation, validate,
     productController.updateProduct
 );

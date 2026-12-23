@@ -3,6 +3,7 @@
 const { body, param, query } = require('express-validator');
 const { PRICING_MODES, MARKUP_TYPES, EXECUTION_TYPES, DYNAMIC_FIELD_TYPES } = require('./product.model');
 const { isPositive } = require('../../shared/utils/decimalPrecision');
+const { isReservedProviderKey } = require('../orders/orderFields.validator');
 
 /**
  * Custom validator: value must be a positive decimal (string or number).
@@ -28,6 +29,9 @@ const validateDynamicFields = (fields = []) => {
         if (!normalizedName) {
             throw new Error('dynamicFields[].name is required');
         }
+        if (isReservedProviderKey(normalizedName)) {
+            throw new Error(`dynamicFields[].name '${field.name}' is a reserved provider key`);
+        }
 
         if (names.has(normalizedName)) {
             throw new Error('dynamicFields names must be unique');
@@ -35,6 +39,27 @@ const validateDynamicFields = (fields = []) => {
         names.add(normalizedName);
     }
 
+    return true;
+};
+
+const validateOrderFieldsDefinition = (fields = []) => {
+    if (!Array.isArray(fields)) return true;
+    for (const field of fields) {
+        if (!field || typeof field !== 'object') continue;
+        if (isReservedProviderKey(field.key)) {
+            throw new Error(`orderFields[].key '${field.key}' is a reserved provider key`);
+        }
+    }
+    return true;
+};
+
+const validateProviderMappingDefinition = (mapping) => {
+    if (!mapping || typeof mapping !== 'object' || Array.isArray(mapping)) return true;
+    for (const [internalKey, providerKey] of Object.entries(mapping)) {
+        if (isReservedProviderKey(internalKey) || isReservedProviderKey(providerKey)) {
+            throw new Error(`providerMapping cannot map reserved provider key ('${internalKey}' -> '${providerKey}')`);
+        }
+    }
     return true;
 };
 
@@ -136,7 +161,8 @@ const createProductValidation = [
 
     body('manualPriceAdjustment')
         .optional()
-        .custom((v) => v == null || !isNaN(Number(v))).withMessage('manualPriceAdjustment must be a valid decimal'),
+        .custom((v) => v == null || (!isNaN(Number(v)) && Number(v) >= 0))
+        .withMessage('manualPriceAdjustment must be a non-negative decimal'),
 
     body('dynamicFields')
         .optional()
@@ -163,6 +189,16 @@ const createProductValidation = [
     body('dynamicFields.*.required')
         .optional()
         .isBoolean().withMessage('dynamicFields[].required must be a boolean'),
+
+    body('orderFields')
+        .optional()
+        .isArray().withMessage('orderFields must be an array')
+        .custom(validateOrderFieldsDefinition),
+
+    body('providerMapping')
+        .optional()
+        .isObject().withMessage('providerMapping must be an object')
+        .custom(validateProviderMappingDefinition),
 ];
 
 // ─── Admin: publish from provider product ────────────────────────────────────
@@ -257,6 +293,16 @@ const publishProductValidation = [
     body('dynamicFields.*.required')
         .optional()
         .isBoolean().withMessage('dynamicFields[].required must be a boolean'),
+
+    body('orderFields')
+        .optional()
+        .isArray().withMessage('orderFields must be an array')
+        .custom(validateOrderFieldsDefinition),
+
+    body('providerMapping')
+        .optional()
+        .isObject().withMessage('providerMapping must be an object')
+        .custom(validateProviderMappingDefinition),
 ];
 
 // ─── Admin: update product ────────────────────────────────────────────────────
@@ -329,7 +375,8 @@ const updateProductValidation = [
 
     body('manualPriceAdjustment')
         .optional()
-        .custom((v) => v == null || !isNaN(Number(v))).withMessage('manualPriceAdjustment must be a valid decimal'),
+        .custom((v) => v == null || (!isNaN(Number(v)) && Number(v) >= 0))
+        .withMessage('manualPriceAdjustment must be a non-negative decimal'),
 
     body('executionType')
         .optional()
@@ -369,6 +416,16 @@ const updateProductValidation = [
     body('dynamicFields.*.required')
         .optional()
         .isBoolean().withMessage('dynamicFields[].required must be a boolean'),
+
+    body('orderFields')
+        .optional()
+        .isArray().withMessage('orderFields must be an array')
+        .custom(validateOrderFieldsDefinition),
+
+    body('providerMapping')
+        .optional()
+        .isObject().withMessage('providerMapping must be an object')
+        .custom(validateProviderMappingDefinition),
 ];
 
 module.exports = {

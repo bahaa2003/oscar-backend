@@ -165,8 +165,11 @@ const createTargetOrder = async ({
     notifyNewTargetOrder(order);
 
     try {
+        const cleanUser = whatsappService.sanitizeWhatsAppField(user.name || user.email || userId, 80);
+        const cleanApp = whatsappService.sanitizeWhatsAppField(app.name, 80);
+        const cleanQty = whatsappService.sanitizeWhatsAppField(coinAmount, 32);
         whatsappService.sendAdminNotification(
-            `🎯 *طلب تارجت جديد!*\nالمستخدم: ${user.name || user.email || userId}\nالتطبيق: ${app.name}\nالكمية: ${coinAmount}`
+            `🎯 *طلب تارجت جديد!*\nالمستخدم: ${cleanUser}\nالتطبيق: ${cleanApp}\nالكمية: ${cleanQty}`
         ).catch((err) => {
             console.error('WhatsApp Notification failed:', err.message);
         });

@@ -204,6 +204,8 @@ const refundWalletAtomic = async ({
     actorId,
     actorRole,
     auditEvents,
+    orderCurrency = null,
+    orderRateSnapshot = null,
 }) => {
     const totalRefund = parseFloat((walletDeducted + creditUsedAmount).toFixed(2));
     if (totalRefund <= 0) {
@@ -214,16 +216,46 @@ const refundWalletAtomic = async ({
         ? await User.findById(userId).select('currency +activeWalletOperation').session(session)
         : await User.findById(userId).select('currency +activeWalletOperation');
     if (!user) throw new NotFoundError('User');
+
+    // WPT-08: Lock refund currency & exchange rate to the original order.
+    // If the user's wallet currency changed after purchase, convert using the
+    // order's frozen rateSnapshot (to USD) -> user's current currency rate so
+    // the raw numeric amount from the old currency is never credited verbatim
+    // in a different currency.
+    const userCurrency = (user.currency || 'USD').toUpperCase();
+    const lockedCurrency = orderCurrency ? String(orderCurrency).toUpperCase() : userCurrency;
+    let effectiveWalletRefund = walletDeducted;
+    let effectiveCreditRefund = creditUsedAmount;
+    let effectiveCurrency = lockedCurrency;
+
+    if (orderCurrency && lockedCurrency !== userCurrency) {
+        const orderRate = Number(orderRateSnapshot || 0);
+        let targetRate = 1;
+        if (userCurrency !== 'USD') {
+            const { Currency } = require('../currency/currency.model');
+            const targetCurr = await Currency.findOne({ code: userCurrency }).select('platformRate').lean();
+            targetRate = Number(targetCurr?.platformRate || 0);
+        }
+        const sourceRate = lockedCurrency === 'USD' ? 1 : orderRate;
+        if (sourceRate > 0 && targetRate > 0) {
+            const factor = targetRate / sourceRate;
+            effectiveWalletRefund = parseFloat((walletDeducted * factor).toFixed(2));
+            effectiveCreditRefund = parseFloat((creditUsedAmount * factor).toFixed(2));
+            effectiveCurrency = userCurrency;
+        }
+    }
+
+    const effectiveTotal = parseFloat((effectiveWalletRefund + effectiveCreditRefund).toFixed(2));
     const result = await executeWalletOperation({
         userId,
         idempotencyKey: idempotencyKey || (reference ? `wallet:refund:${reference}` : `wallet:refund:${crypto.randomUUID()}`),
         operationType: 'REFUND',
         transactionType: TRANSACTION_TYPES.REFUND,
-        amount: walletDeducted > 0 ? walletDeducted : totalRefund,
-        delta: walletDeducted,
-        currency: user.currency || 'USD',
+        amount: effectiveWalletRefund > 0 ? effectiveWalletRefund : effectiveTotal,
+        delta: effectiveWalletRefund,
+        currency: effectiveCurrency,
         creditUsedMode: 'REFUND',
-        creditUsedAmount,
+        creditUsedAmount: effectiveCreditRefund,
         reference,
         description,
         session,
