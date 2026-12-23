@@ -10,9 +10,23 @@ const checkAmount=async(amount,currency)=>{
     if(!Number.isFinite(value)||value<=0||!Number.isFinite(rate)||rate<=0||value/rate>amountLimit())throw new BusinessRuleError('Deposit exceeds the permitted amount.', 'DEPOSIT_LIMIT_EXCEEDED');
 };
 const checkReviewer=async(actorId,existing,overrides)=>{
-    // Only the server's SMS reconciliation worker uses this sentinel actor.
+    // Only the server's HMAC-verified SMS reconciliation worker may use this sentinel actor,
+    // and only when VODAFONE_SMS_AUTO_APPROVE=true AND a matching parsed PaymentEvent exists.
     if(String(actorId)==='000000000000000000000001' && overrides.reviewSource==='VODAFONE_SMS_AUTO' && overrides.paymentEventId){
-        throw new AuthorizationError('Automatic SMS approval is not supported by this project.');
+        const config=require('../../config/config');
+        if(!config.vodafoneSmsBridge?.enabled || !config.vodafoneSmsBridge?.autoApprove){
+            throw new AuthorizationError('Automatic Vodafone Cash SMS approval is disabled.');
+        }
+        const {PaymentEvent, PAYMENT_EVENT_PARSE_STATUS, PAYMENT_EVENT_MATCH_STATUS}=require('../../modules/paymentEvents/paymentEvent.model');
+        const verifiedEvent=await PaymentEvent.findOne({
+            _id: overrides.paymentEventId,
+            parseStatus: PAYMENT_EVENT_PARSE_STATUS.PARSED,
+            matchStatus: PAYMENT_EVENT_MATCH_STATUS.MATCHED,
+            matchedDepositId: existing._id,
+        }).select('_id').lean();
+        if(!verifiedEvent){
+            throw new AuthorizationError('Verified matching PaymentEvent is required for automatic approval.');
+        }
         return;
     }
     const {User}=require('../../modules/users/user.model');

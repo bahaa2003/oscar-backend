@@ -103,6 +103,36 @@ const depositRequestSchema = new mongoose.Schema(
             default: null,
         },
 
+        /** Customer-supplied payment transaction reference (preserved as string for leading zeroes). */
+        transactionId: {
+            type: String,
+            trim: true,
+            maxlength: [64, 'transactionId cannot exceed 64 characters'],
+            default: null,
+            index: true,
+        },
+
+        /** Review source ('MANUAL_ADMIN' or 'VODAFONE_SMS_AUTO'). */
+        reviewSource: {
+            type: String,
+            trim: true,
+            maxlength: [64, 'reviewSource cannot exceed 64 characters'],
+            default: null,
+        },
+
+        /** Linked PaymentEvent when verified via Vodafone Cash SMS bridge. */
+        paymentEventId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'PaymentEvent',
+            default: null,
+            index: true,
+        },
+
+        autoVerifiedAt: {
+            type: Date,
+            default: null,
+        },
+
         /** Sender wallet number/address supplied by the customer for manual verification. */
         senderDetails: {
             methodType: {
