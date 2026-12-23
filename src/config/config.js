@@ -95,6 +95,17 @@ const config = {
                 .filter(Boolean)
             : DEFAULT_RECEIPT_OCR_KEYWORDS,
     },
+
+    // ── Vodafone Cash SMS Bridge (TASK 002) ─────────────────────────────────
+    // Opt-in and observe-only by default; never auto-credits unless explicitly enabled.
+    vodafoneSmsBridge: {
+        enabled: parseBoolean(process.env.VODAFONE_SMS_BRIDGE_ENABLED, false),
+        hmacSecret: process.env.VODAFONE_SMS_HMAC_SECRET || '',
+        autoApprove: parseBoolean(process.env.VODAFONE_SMS_AUTO_APPROVE, false),
+        instaPayAutoApprove: parseBoolean(process.env.VODAFONE_SMS_INSTAPAY_AUTO_APPROVE, false),
+        deviceId: String(process.env.VODAFONE_SMS_DEVICE_ID || 'oscar-vf-01').trim(),
+        maxEventAgeMinutes: Math.max(1, parseNumber(process.env.VODAFONE_SMS_MAX_EVENT_AGE_MINUTES, 1440)),
+    },
 };
 
 // Guard: fail fast if critical configs are missing

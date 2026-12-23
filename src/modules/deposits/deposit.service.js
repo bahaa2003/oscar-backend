@@ -111,6 +111,7 @@ const createDepositRequest = async ({
     amountUsd,
     receiptImage,
     notes = null,
+    transactionId = null,
     senderDetails = null,
     auditContext = null,
 }) => {
@@ -118,6 +119,10 @@ const createDepositRequest = async ({
     // Confirm user exists (belt-and-suspenders — middleware already checks ACTIVE)
     const user = await User.findById(userId).select('_id role name email');
     if (!user) throw new NotFoundError('User');
+
+    const normalizedTransactionId = transactionId !== undefined && transactionId !== null && String(transactionId).trim()
+        ? String(transactionId).trim()
+        : null;
 
     const deposit = await DepositRequest.create({
         userId,
@@ -128,6 +133,7 @@ const createDepositRequest = async ({
         amountUsd: Number(parseFloat(amountUsd).toFixed(2)),
         receiptImage,
         notes,
+        transactionId: normalizedTransactionId,
         senderDetails,
         status: DEPOSIT_STATUS.PENDING,
     });
@@ -153,6 +159,16 @@ const createDepositRequest = async ({
     });
 
     notifyNewDeposit(deposit);
+
+    // TASK 002: Reverse-match against any already-received Vodafone Cash SMS events
+    try {
+        const paymentEventService = require('../paymentEvents/paymentEvent.service');
+        paymentEventService.matchUnmatchedEventsForDeposit(deposit._id).catch((err) => {
+            console.error('[PaymentEvent] Reverse match failed:', err.message);
+        });
+    } catch (err) {
+        console.error('[PaymentEvent] Reverse match hook failed:', err.message);
+    }
 
     try {
         whatsappService.sendAdminNotification(

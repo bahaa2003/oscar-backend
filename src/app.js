@@ -74,7 +74,13 @@ app.use(
 );
 
 // ── Request Parsing ───────────────────────────────────────────────────────────
-app.use(express.json({ limit: '10mb' }));
+// Preserve exact raw bytes for HMAC-SHA256 verification on /api/payment-events/vodafone-cash.
+app.use(express.json({
+    limit: '10mb',
+    verify: (req, _res, buffer) => {
+        req.rawBody = Buffer.from(buffer);
+    },
+}));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // ── Logging ───────────────────────────────────────────────────────────────────
@@ -136,6 +142,7 @@ app.use(`${API_PREFIX}/orders`, orderRoutes);
 app.use(`${API_PREFIX}/wallet`, walletRoutes);
 app.use(`${API_PREFIX}/audit`, auditRoutes);
 app.use(`${API_PREFIX}/deposits`, depositRoutes);
+app.use(`${API_PREFIX}/payment-events`, require('./modules/paymentEvents/paymentEvent.routes'));
 app.use(`${API_PREFIX}/providers`, providerRoutes);
 
 // ── User Panel ─────────────────────────────────────────────────────────────────
