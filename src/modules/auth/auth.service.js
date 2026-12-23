@@ -74,7 +74,7 @@ const _hashToken = (raw) =>
     crypto.createHash('sha256').update(raw).digest('hex');
 
 const _hashOtp = (raw) =>
-    crypto.createHmac('sha256', config.jwt.secret).update(raw).digest('hex');
+    crypto.createHmac('sha256', config.security.otpHmacSecret).update(raw).digest('hex');
 
 const _generateTwoFactorOtp = () =>
     crypto.randomInt(0, 1000000).toString().padStart(6, '0');

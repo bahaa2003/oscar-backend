@@ -32,8 +32,7 @@ router.get(
     '/users/:userId/transactions',
     authenticate,
     requireActiveUser,
-    authorize('ADMIN', 'SUPERVISOR'),
-    requirePermission('MANAGE_WALLET'),
+    authorize('ADMIN'),
     walletController.getUserTransactions
 );
 

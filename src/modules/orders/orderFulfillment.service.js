@@ -24,7 +24,7 @@ const { Order, ORDER_STATUS, MAX_RETRY_COUNT, ORDER_EXECUTION_TYPES } = require(
 const { getExternalProductId } = require('../products/product.service');
 const { refundWalletAtomic } = require('../wallet/wallet.service');
 const { createAuditLog } = require('../audit/audit.service');
-const { applyProviderMapping } = require('./orderFields.validator');
+const { applyProviderMapping, stripReservedProviderKeys } = require('./orderFields.validator');
 const {
     ORDER_ACTIONS,
     WALLET_ACTIONS,
@@ -82,6 +82,8 @@ const refundFailedOrder = async (order) => {
             userId: order.userId,
             walletDeducted: refundWallet,
             creditUsedAmount: refundCredit,
+            orderCurrency: order.currency,
+            orderRateSnapshot: order.rateSnapshot,
             reference: order._id,
             description: `Auto-refund: provider order ${order.providerOrderId ?? 'N/A'} failed (${totalRefund} ${order.currency || 'USD'})`,
             idempotencyKey: `wallet:refund:${order._id}`,
@@ -266,14 +268,18 @@ const executeOrderInternal = async (orderId, provider = null, auditContext = nul
     }
 
     // ── Call the provider ──────────────────────────────────────────────────────
+    // Security (WPT-01): strip all reserved provider keys from customer fields
+    // and apply server-trusted externalProductId & quantity LAST so customer
+    // input can never override fulfilled product or quantity.
+    const safeCustomerFields = stripReservedProviderKeys(mappedCustomerFields);
     console.log(`[Fulfillment] Placing order ${orderId} with provider…`);
 
     let result;
     try {
         result = await resolvedProvider.placeOrder({
+            ...safeCustomerFields,
             externalProductId: externalProductId ?? String(order.productId._id),
             quantity: order.quantity,
-            ...mappedCustomerFields,   // ← spread translated customer fields onto params
         });
     } catch (err) {
         // Classify the error: transient (network/timeout) vs hard rejection.
@@ -471,7 +477,8 @@ const executeOrderInternal = async (orderId, provider = null, auditContext = nul
             await Order.findByIdAndUpdate(orderId, {
                 $set: {
                     status: ORDER_STATUS.FAILED,
-                    providerRawResponse: { fatalError: fatalErr.message, stack: fatalErr.stack },
+                    // WPT-10: Never persist stack traces into DB / providerRawResponse
+                    providerRawResponse: { fatalError: 'Fulfillment processing error' },
                     failedAt: now,
                     lastCheckedAt: now,
                 },
@@ -807,7 +814,50 @@ const _escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const pollProcessingOrders = async (providerOverride = null) => {
     const stats = { checked: 0, completed: 0, failed: 0, pending: 0, manualReview: 0, errors: [] };
 
-    // ── 1. Fetch all PROCESSING automatic orders with a provider-side ID ──────
+    // ── 1a. WPT-11: Reconcile stuck PROCESSING orders without providerOrderId ─
+    // Orders left in PROCESSING with providerOrderId: null after transient
+    // network/timeout errors must not sit forever with locked customer funds.
+    const stuckCutoff = new Date(Date.now() - 5 * 60 * 1000);
+    const stuckNoProviderIdOrders = await Order.find({
+        status: ORDER_STATUS.PROCESSING,
+        executionType: ORDER_EXECUTION_TYPES.AUTOMATIC,
+        providerOrderId: null,
+        updatedAt: { $lte: stuckCutoff },
+    }).sort({ updatedAt: 1 }).limit(100);
+
+    if (stuckNoProviderIdOrders.length) {
+        const now = new Date();
+        await Promise.all(stuckNoProviderIdOrders.map(async (order) => {
+            const nextRetry = (order.retryCount || 0) + 1;
+            const shouldEscalate = nextRetry >= MAX_RETRY_COUNT;
+            await Order.findByIdAndUpdate(order._id, {
+                $set: {
+                    lastCheckedAt: now,
+                    ...(shouldEscalate ? { status: ORDER_STATUS.MANUAL_REVIEW } : {}),
+                },
+                $inc: { retryCount: 1 },
+            });
+            if (shouldEscalate) {
+                stats.manualReview += 1;
+                createAuditLog({
+                    actorId: order.userId,
+                    actorRole: ACTOR_ROLES.SYSTEM,
+                    action: PROVIDER_ACTIONS.RETRY_LIMIT_EXCEEDED,
+                    entityType: ENTITY_TYPES.ORDER,
+                    entityId: order._id,
+                    metadata: {
+                        orderId: order._id.toString(),
+                        providerOrderId: null,
+                        providerCode: order.providerCode,
+                        retryCount: nextRetry,
+                        reason: 'STUCK_WITHOUT_PROVIDER_ORDER_ID',
+                    },
+                });
+            }
+        }));
+    }
+
+    // ── 1b. Fetch all PROCESSING automatic orders with a provider-side ID ─────
     const restrictedPolling =
         process.env.OSCAR_RECOVERY_PAUSED !== 'false';
 

@@ -73,10 +73,24 @@ const notificationSchema = new mongoose.Schema(
             default: NOTIFICATION_SCOPE.USER,
         },
 
-        /** Read status — flipped to true by the recipient. */
+        /** Read status — flipped to true by the recipient (USER scope). */
         isRead: {
             type: Boolean,
             default: false,
+        },
+
+        /**
+         * WPT-14: Per-user read tracking for BROADCAST notifications so one
+         * user marking a broadcast read never affects other users.
+         */
+        readBy: {
+            type: [
+                {
+                    type: mongoose.Schema.Types.ObjectId,
+                    ref: 'User',
+                },
+            ],
+            default: [],
         },
 
         /** Optional link — deep-link for frontend navigation (e.g. '/orders/xyz'). */

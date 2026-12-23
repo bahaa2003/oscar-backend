@@ -74,12 +74,36 @@ router.get('/provider-products/:providerId', requirePermission('MANAGE_PRODUCTS'
 //
 // NOTE: /from-provider must be defined BEFORE /:id to avoid param conflict.
 
+const {
+    createProductValidation,
+    updateProductValidation,
+} = require('../products/product.validation');
+const validate = require('../../shared/middlewares/validate');
+
+const SENSITIVE_PRICING_FIELDS = [
+    'manualPriceAdjustment',
+    'enableManualPrice',
+    'basePrice',
+    'pricingMode',
+    'markupType',
+    'markupValue',
+];
+
+const requireAdminForCatalogPricing = (req, _res, next) => {
+    if (req.user?.role === 'ADMIN') return next();
+    if (SENSITIVE_PRICING_FIELDS.some((field) => Object.hasOwn(req.body || {}, field))) {
+        const { AuthorizationError } = require('../../shared/errors/AppError');
+        return next(new AuthorizationError('Sensitive product pricing changes require an administrator.'));
+    }
+    return next();
+};
+
 router.use('/products', requirePermission('MANAGE_PRODUCTS'));
 router.get('/products', requirePermission('MANAGE_PRODUCTS'), listProducts);
-router.post('/products', requirePermission('MANAGE_PRODUCTS'), createProduct);                   // ← manual product creation
-router.post('/products/from-provider', requirePermission('MANAGE_PRODUCTS'), createProductFromProvider);
+router.post('/products', requirePermission('MANAGE_PRODUCTS'), requireAdminForCatalogPricing, createProductValidation, validate, createProduct);                   // ← manual product creation
+router.post('/products/from-provider', requirePermission('MANAGE_PRODUCTS'), requireAdminForCatalogPricing, createProductFromProvider);
 router.patch('/products/:id/toggle', requirePermission('MANAGE_PRODUCTS'), toggleProduct);
 router.delete('/products/:id', requirePermission('MANAGE_PRODUCTS'), deleteProduct);
-router.patch('/products/:id', requirePermission('MANAGE_PRODUCTS'), updateProduct);
+router.patch('/products/:id', requirePermission('MANAGE_PRODUCTS'), requireAdminForCatalogPricing, updateProductValidation, validate, updateProduct);
 
 module.exports = router;

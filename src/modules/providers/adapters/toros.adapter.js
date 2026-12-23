@@ -142,8 +142,8 @@ class TorosfonAdapter extends BaseProviderAdapter {
      * @returns {Promise<PlaceOrderResult>}
      */
     async placeOrder(params) {
-        const productId = params.productId ?? params.externalProductId;
-        const amount = params.amount ?? params.quantity;
+        const productId = params.externalProductId ?? params.productId;
+        const amount = params.quantity ?? params.amount;
         const playerId = params.playerId ?? '';
         const referenceId = params.referenceId ?? '';
 

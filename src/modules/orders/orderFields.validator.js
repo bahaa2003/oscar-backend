@@ -42,6 +42,145 @@ const FIELD_TYPES = Object.freeze({
 const URL_REGEX = /^https?:\/\/.+\..+/i;
 
 /**
+ * Provider-controlled parameter keys that customers and product field mappings
+ * must NEVER be allowed to supply or overwrite.
+ */
+const RESERVED_PROVIDER_KEYS = Object.freeze(new Set([
+    'amount',
+    'qty',
+    'quantity',
+    'productid',
+    'externalproductid',
+    'order_uuid',
+    'orderuuid',
+    'referenceid',
+    'orderid',
+    '__proto__',
+    'constructor',
+    'prototype',
+]));
+
+/**
+ * Explicit allowlist of customer target keys accepted ONLY when a product
+ * defines neither `orderFields` nor `dynamicFields` (e.g. legacy SMM links).
+ * Prevents raw customer passthrough from injecting arbitrary/provider keys.
+ */
+const FALLBACK_ALLOWED_CUSTOMER_KEYS = Object.freeze(new Set([
+    'link',
+    'url',
+    'target',
+    'playerid',
+    'player_id',
+    'player',
+    'uid',
+    'userid',
+    'user_id',
+    'username',
+    'account',
+    'email',
+    'phone',
+    'server',
+    'server_id',
+    'zone_id',
+    'zoneid',
+    'region',
+    'notes',
+]));
+
+const isReservedProviderKey = (key) => {
+    const normalized = String(key || '').trim().toLowerCase();
+    return RESERVED_PROVIDER_KEYS.has(normalized);
+};
+
+/**
+ * Sanitize customer input for products that have no formal `orderFields` or
+ * `dynamicFields` schema. Rejects reserved provider keys and any key outside
+ * the explicit safe allowlist.
+ */
+// WPT-15: Per-type max lengths & aggregate payload limits for order fields
+const FIELD_MAX_LENGTHS = Object.freeze({
+    [FIELD_TYPES.TEXT]: 256,
+    [FIELD_TYPES.TEXTAREA]: 1000,
+    [FIELD_TYPES.URL]: 500,
+    [FIELD_TYPES.EMAIL]: 254,
+    [FIELD_TYPES.TEL]: 32,
+    [FIELD_TYPES.DATE]: 64,
+});
+const MAX_ORDER_FIELDS_KEYS = 20;
+const MAX_ORDER_FIELDS_TOTAL_BYTES = 4096;
+
+const assertPayloadWithinBounds = (obj) => {
+    const keys = Object.keys(obj || {});
+    if (keys.length > MAX_ORDER_FIELDS_KEYS) {
+        throw new BusinessRuleError(
+            `Too many order fields submitted (max ${MAX_ORDER_FIELDS_KEYS}).`,
+            'INVALID_ORDER_FIELDS'
+        );
+    }
+    const serializedBytes = Buffer.byteLength(JSON.stringify(obj || {}), 'utf8');
+    if (serializedBytes > MAX_ORDER_FIELDS_TOTAL_BYTES) {
+        throw new BusinessRuleError(
+            `Order fields payload exceeds maximum allowed size (${MAX_ORDER_FIELDS_TOTAL_BYTES} bytes).`,
+            'INVALID_ORDER_FIELDS'
+        );
+    }
+};
+
+const validateFallbackCustomerInput = (submitted = {}) => {
+    if (!submitted || typeof submitted !== 'object' || Array.isArray(submitted)) {
+        return {};
+    }
+    assertPayloadWithinBounds(submitted);
+
+    const sanitized = {};
+    const disallowedKeys = [];
+
+    for (const [key, value] of Object.entries(submitted)) {
+        const normalizedKey = String(key || '').trim().toLowerCase();
+        if (isReservedProviderKey(key) || !FALLBACK_ALLOWED_CUSTOMER_KEYS.has(normalizedKey)) {
+            disallowedKeys.push(key);
+            continue;
+        }
+        if (value === undefined || value === null || value === '') continue;
+        if (typeof value === 'object') {
+            disallowedKeys.push(key);
+            continue;
+        }
+        const trimmed = typeof value === 'string' ? value.trim() : value;
+        if (typeof trimmed === 'string' && trimmed.length > 500) {
+            throw new BusinessRuleError(
+                `Order field '${key}' exceeds maximum length of 500 characters.`,
+                'INVALID_ORDER_FIELDS'
+            );
+        }
+        sanitized[key] = trimmed;
+    }
+
+    if (disallowedKeys.length > 0) {
+        throw new BusinessRuleError(
+            `Disallowed order field(s): ${disallowedKeys.map((k) => `'${k}'`).join(', ')}.`,
+            'INVALID_ORDER_FIELDS'
+        );
+    }
+
+    return sanitized;
+};
+
+/**
+ * Strip any reserved provider keys from a mapped customer payload before
+ * passing it to a provider adapter.
+ */
+const stripReservedProviderKeys = (payload = {}) => {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return {};
+    const clean = {};
+    for (const [key, value] of Object.entries(payload)) {
+        if (isReservedProviderKey(key)) continue;
+        clean[key] = value;
+    }
+    return clean;
+};
+
+/**
  * validateOrderFields(orderFields, orderFieldsValues)
  *
  * @param {Array}  orderFields        - product.orderFields (already filtered from DB)
@@ -59,6 +198,7 @@ const validateOrderFields = (orderFields = [], orderFieldsValues = {}) => {
     const submitted = (orderFieldsValues && typeof orderFieldsValues === 'object')
         ? orderFieldsValues
         : {};
+    assertPayloadWithinBounds(submitted);
 
     // Active fields only — inactive fields are invisible to customers
     const activeFields = orderFields.filter((f) => f.isActive !== false);
@@ -66,7 +206,15 @@ const validateOrderFields = (orderFields = [], orderFieldsValues = {}) => {
     // ── Build a lookup for fast access ───────────────────────────────────────
     const fieldByKey = new Map(activeFields.map((f) => [f.key, f]));
 
-    // ── 1. Reject unknown keys ────────────────────────────────────────────────
+    // ── 1. Reject reserved & unknown keys ─────────────────────────────────────
+    const reservedSubmitted = Object.keys(submitted).filter((k) => isReservedProviderKey(k));
+    if (reservedSubmitted.length > 0) {
+        throw new BusinessRuleError(
+            `Reserved provider field(s) are not permitted: ${reservedSubmitted.map((k) => `'${k}'`).join(', ')}.`,
+            'INVALID_ORDER_FIELDS'
+        );
+    }
+
     const allowedKeys = new Set(fieldByKey.keys());
     const unknownKeys = Object.keys(submitted).filter((k) => !allowedKeys.has(k));
     if (unknownKeys.length > 0) {
@@ -104,7 +252,13 @@ const validateOrderFields = (orderFields = [], orderFieldsValues = {}) => {
                     errors.push(`'${label}' must be a non-empty string.`);
                     continue;
                 }
-                validatedValues[key] = raw.trim();
+                const trimmedVal = raw.trim();
+                const maxLen = FIELD_MAX_LENGTHS[type] || 256;
+                if (trimmedVal.length > maxLen) {
+                    errors.push(`'${label}' must not exceed ${maxLen} characters.`);
+                    continue;
+                }
+                validatedValues[key] = trimmedVal;
                 break;
             }
 
@@ -114,6 +268,10 @@ const validateOrderFields = (orderFields = [], orderFieldsValues = {}) => {
                     continue;
                 }
                 const trimmedUrl = raw.trim();
+                if (trimmedUrl.length > FIELD_MAX_LENGTHS[FIELD_TYPES.URL]) {
+                    errors.push(`'${label}' must not exceed ${FIELD_MAX_LENGTHS[FIELD_TYPES.URL]} characters.`);
+                    continue;
+                }
                 if (!URL_REGEX.test(trimmedUrl)) {
                     errors.push(`'${label}' must be a valid URL (e.g. https://example.com).`);
                     continue;
@@ -210,7 +368,7 @@ const validateOrderFields = (orderFields = [], orderFieldsValues = {}) => {
  */
 const applyProviderMapping = (values, providerMapping) => {
     if (!values || typeof values !== 'object') return {};
-    if (!providerMapping) return { ...values };
+    if (!providerMapping) return stripReservedProviderKeys(values);
 
     // Support both Mongoose Map (with .get()) and plain objects
     const getMapping = providerMapping instanceof Map
@@ -220,9 +378,22 @@ const applyProviderMapping = (values, providerMapping) => {
     const mapped = {};
     for (const [key, value] of Object.entries(values)) {
         const providerKey = getMapping(key);
-        mapped[providerKey || key] = value;
+        const targetKey = providerKey || key;
+        if (isReservedProviderKey(targetKey)) {
+            continue;
+        }
+        mapped[targetKey] = value;
     }
     return mapped;
 };
 
-module.exports = { validateOrderFields, applyProviderMapping, FIELD_TYPES };
+module.exports = {
+    validateOrderFields,
+    validateFallbackCustomerInput,
+    applyProviderMapping,
+    stripReservedProviderKeys,
+    isReservedProviderKey,
+    RESERVED_PROVIDER_KEYS,
+    FALLBACK_ALLOWED_CUSTOMER_KEYS,
+    FIELD_TYPES,
+};

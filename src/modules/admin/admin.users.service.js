@@ -11,7 +11,7 @@
  */
 
 const { User, USER_STATUS, ROLES } = require('../users/user.model');
-const { AppError, NotFoundError, ConflictError, BusinessRuleError } = require('../../shared/errors/AppError');
+const { AppError, NotFoundError, ConflictError, BusinessRuleError, AuthorizationError } = require('../../shared/errors/AppError');
 const { createAuditLog } = require('../audit/audit.service');
 const {
     USER_ACTIONS,
@@ -132,12 +132,33 @@ const getUserById = async (id) => {
 /**
  * Admin update of a user (name, email, groupId, status, verified).
  */
-const updateUser = async (id, data, adminId) => {
+const resolveActorRole = async (actorId, providedRole) => {
+    if (providedRole === ROLES.SUPERVISOR || providedRole === ACTOR_ROLES.SUPERVISOR) {
+        return ACTOR_ROLES.SUPERVISOR;
+    }
+    if (providedRole === ROLES.ADMIN || providedRole === ACTOR_ROLES.ADMIN) {
+        return ACTOR_ROLES.ADMIN;
+    }
+    if (actorId) {
+        const actor = await User.findById(actorId).select('role').lean();
+        if (actor?.role === ROLES.SUPERVISOR) return ACTOR_ROLES.SUPERVISOR;
+    }
+    return ACTOR_ROLES.ADMIN;
+};
+
+const updateUser = async (id, data, adminId, actorRole) => {
     const user = await _findOrFail(id);
     await require('../../shared/utils/accountTarget')(adminId, user);
+    const resolvedActorRole = await resolveActorRole(adminId, actorRole);
     const before = user.toObject();
 
     const { name, email, groupId, status, verified } = data;
+
+    if (resolvedActorRole !== ACTOR_ROLES.ADMIN) {
+        if (email !== undefined || verified !== undefined || groupId !== undefined) {
+            throw new AuthorizationError('Identity and group changes require an administrator.');
+        }
+    }
 
     if (name !== undefined) user.name = name.trim();
     if (status !== undefined) {
@@ -163,7 +184,7 @@ const updateUser = async (id, data, adminId) => {
 
     createAuditLog({
         actorId: adminId,
-        actorRole: ACTOR_ROLES.ADMIN,
+        actorRole: resolvedActorRole,
         action: ADMIN_ACTIONS.USER_UPDATED,
         entityType: ENTITY_TYPES.USER,
         entityId: user._id,
@@ -175,9 +196,10 @@ const updateUser = async (id, data, adminId) => {
 
 // ─── Soft Delete ───────────────────────────────────────────────────────────────
 
-const deleteUser = async (id, adminId) => {
+const deleteUser = async (id, adminId, actorRole) => {
     const user = await _findOrFail(id);
     await require('../../shared/utils/accountTarget')(adminId, user);
+    const resolvedActorRole = await resolveActorRole(adminId, actorRole);
 
     if (user.deletedAt) throw new BusinessRuleError('User is already deleted.', 'ALREADY_DELETED');
     if (user.role === ROLES.ADMIN) throw new BusinessRuleError('Admin accounts cannot be deleted.', 'CANNOT_DELETE_ADMIN');
@@ -188,7 +210,7 @@ const deleteUser = async (id, adminId) => {
 
     createAuditLog({
         actorId: adminId,
-        actorRole: ACTOR_ROLES.ADMIN,
+        actorRole: resolvedActorRole,
         action: ADMIN_ACTIONS.USER_DELETED,
         entityType: ENTITY_TYPES.USER,
         entityId: user._id,
@@ -235,9 +257,10 @@ const listDeletedUsers = async ({
  * Restore a soft-deleted user. Clears deletedAt and resets status to PENDING
  * so the admin can re-approve when ready.
  */
-const restoreUser = async (id, adminId) => {
+const restoreUser = async (id, adminId, actorRole) => {
     const user = await _findOrFail(id);
     await require('../../shared/utils/accountTarget')(adminId, user);
+    const resolvedActorRole = await resolveActorRole(adminId, actorRole);
 
     if (!user.deletedAt) {
         throw new BusinessRuleError('User is not deleted.', 'NOT_DELETED');
@@ -249,7 +272,7 @@ const restoreUser = async (id, adminId) => {
 
     createAuditLog({
         actorId: adminId,
-        actorRole: ACTOR_ROLES.ADMIN,
+        actorRole: resolvedActorRole,
         action: ADMIN_ACTIONS.USER_UPDATED,
         entityType: ENTITY_TYPES.USER,
         entityId: user._id,
@@ -271,9 +294,13 @@ const { approveUser, rejectUser } = require('../users/user.service');
  * Admin update of a user's role.
  * Guards: cannot demote yourself, cannot change a deleted user's role.
  */
-const updateUserRole = async (id, role, adminId) => {
+const updateUserRole = async (id, role, adminId, actorRole) => {
     const user = await _findOrFail(id);
     await require('../../shared/utils/accountTarget')(adminId, user);
+    const resolvedActorRole = await resolveActorRole(adminId, actorRole);
+    if (resolvedActorRole !== ACTOR_ROLES.ADMIN) {
+        throw new AuthorizationError('Role changes require an administrator.');
+    }
     if (user._id.toString() === adminId.toString()) {
         throw new BusinessRuleError('You cannot change your own role.', 'SELF_ROLE_CHANGE');
     }
@@ -287,7 +314,7 @@ const updateUserRole = async (id, role, adminId) => {
 
     createAuditLog({
         actorId: adminId,
-        actorRole: ACTOR_ROLES.ADMIN,
+        actorRole: resolvedActorRole,
         action: ADMIN_ACTIONS.USER_ROLE_CHANGED,
         entityType: ENTITY_TYPES.USER,
         entityId: user._id,
@@ -311,9 +338,13 @@ const updateUserRole = async (id, role, adminId) => {
  * a window where the code is changed but the balance still holds the
  * old-currency amount.
  */
-const updateUserCurrency = async (id, currency, adminId) => {
+const updateUserCurrency = async (id, currency, adminId, actorRole) => {
     const user = await _findOrFail(id);
     await require('../../shared/utils/accountTarget')(adminId, user);
+    const resolvedActorRole = await resolveActorRole(adminId, actorRole);
+    if (resolvedActorRole !== ACTOR_ROLES.ADMIN) {
+        throw new AuthorizationError('Wallet currency changes require an administrator.');
+    }
     const code = currency.toUpperCase();
 
     // Same currency → no-op
@@ -357,7 +388,7 @@ const updateUserCurrency = async (id, currency, adminId) => {
         targetBalance: newBalance, expectedBalance: previousBalance, currency: oldCode,
         targetCurrency: code, ledgerRequired: false,
         description: `Wallet currency conversion ${oldCode} to ${code}`,
-        actorId: adminId, actorRole: ACTOR_ROLES.ADMIN, eventType: OUTBOX_EVENT.CURRENCY,
+        actorId: adminId, actorRole: resolvedActorRole, eventType: OUTBOX_EVENT.CURRENCY,
         auditAction: require('../audit/audit.constants').WALLET_ACTIONS.CURRENCY_CONVERTED,
         auditMetadata: { previousCurrency: oldCode, newCurrency: code, previousBalance, newBalance, oldRate, newRate },
     });
@@ -365,7 +396,7 @@ const updateUserCurrency = async (id, currency, adminId) => {
 
     createAuditLog({
         actorId: adminId,
-        actorRole: ACTOR_ROLES.ADMIN,
+        actorRole: resolvedActorRole,
         action: ADMIN_ACTIONS.USER_UPDATED,
         entityType: ENTITY_TYPES.USER,
         entityId: user._id,
@@ -389,18 +420,22 @@ const updateUserCurrency = async (id, currency, adminId) => {
  * Admin reset of a user's password.
  * Assigns the plain-text password — the pre-save hook auto-hashes via bcrypt.
  */
-const resetUserPassword = async (id, newPassword, adminId) => {
+const resetUserPassword = async (id, newPassword, adminId, actorRole) => {
     // Need to select password field explicitly since it has select: false
     const user = await User.findById(id).select('+password');
     if (!user) throw new NotFoundError('User');
     await require('../../shared/utils/accountTarget')(adminId, user);
+    const resolvedActorRole = await resolveActorRole(adminId, actorRole);
+    if (resolvedActorRole !== ACTOR_ROLES.ADMIN) {
+        throw new AuthorizationError('Password resets require an administrator.');
+    }
 
     user.password = newPassword; // pre-save hook will bcrypt hash this
     await user.save();
 
     createAuditLog({
         actorId: adminId,
-        actorRole: ACTOR_ROLES.ADMIN,
+        actorRole: resolvedActorRole,
         action: ADMIN_ACTIONS.USER_PASSWORD_RESET,
         entityType: ENTITY_TYPES.USER,
         entityId: user._id,
@@ -416,9 +451,10 @@ const resetUserPassword = async (id, newPassword, adminId) => {
 /**
  * Admin update of a user's avatar URL.
  */
-const updateUserAvatar = async (id, avatarUrl, adminId) => {
+const updateUserAvatar = async (id, avatarUrl, adminId, actorRole) => {
     const user = await _findOrFail(id);
     await require('../../shared/utils/accountTarget')(adminId, user);
+    const resolvedActorRole = await resolveActorRole(adminId, actorRole);
 
     const previousAvatar = user.avatar;
     user.avatar = avatarUrl || null;
@@ -426,7 +462,7 @@ const updateUserAvatar = async (id, avatarUrl, adminId) => {
 
     createAuditLog({
         actorId: adminId,
-        actorRole: ACTOR_ROLES.ADMIN,
+        actorRole: resolvedActorRole,
         action: ADMIN_ACTIONS.USER_AVATAR_UPDATED,
         entityType: ENTITY_TYPES.USER,
         entityId: user._id,
@@ -441,9 +477,13 @@ const updateUserAvatar = async (id, avatarUrl, adminId) => {
 /**
  * Admin update of a user's credit limit (overdraft allowance).
  */
-const updateUserCreditLimit = async (id, creditLimit, adminId) => {
+const updateUserCreditLimit = async (id, creditLimit, adminId, actorRole) => {
     const user = await _findOrFail(id);
     await require('../../shared/utils/accountTarget')(adminId, user);
+    const resolvedActorRole = await resolveActorRole(adminId, actorRole);
+    if (resolvedActorRole !== ACTOR_ROLES.ADMIN) {
+        throw new AuthorizationError('Credit limit changes require an administrator.');
+    }
 
     const previousCreditLimit = user.creditLimit || 0;
     user.creditLimit = Math.max(0, Number(creditLimit) || 0);
@@ -451,7 +491,7 @@ const updateUserCreditLimit = async (id, creditLimit, adminId) => {
 
     createAuditLog({
         actorId: adminId,
-        actorRole: ACTOR_ROLES.ADMIN,
+        actorRole: resolvedActorRole,
         action: ADMIN_ACTIONS.USER_UPDATED,
         entityType: ENTITY_TYPES.USER,
         entityId: user._id,
@@ -471,9 +511,13 @@ const updateUserCreditLimit = async (id, creditLimit, adminId) => {
  * @param {string[]}        permissions — array of permission strings
  * @param {string|ObjectId} adminId     — acting admin's user ID
  */
-const updateUserPermissions = async (id, permissions, adminId) => {
+const updateUserPermissions = async (id, permissions, adminId, actorRole) => {
     const user = await _findOrFail(id);
     await require('../../shared/utils/accountTarget')(adminId, user);
+    const resolvedActorRole = await resolveActorRole(adminId, actorRole);
+    if (resolvedActorRole !== ACTOR_ROLES.ADMIN) {
+        throw new AuthorizationError('Permission changes require an administrator.');
+    }
 
     const previousPermissions = [...(user.permissions || [])];
     user.permissions = permissions;
@@ -481,7 +525,7 @@ const updateUserPermissions = async (id, permissions, adminId) => {
 
     createAuditLog({
         actorId: adminId,
-        actorRole: ACTOR_ROLES.ADMIN,
+        actorRole: resolvedActorRole,
         action: ADMIN_ACTIONS.USER_PERMISSIONS_UPDATED,
         entityType: ENTITY_TYPES.USER,
         entityId: user._id,

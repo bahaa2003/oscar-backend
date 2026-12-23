@@ -182,7 +182,12 @@ router.post('/refresh', refreshLimiter, catchAsync(async (req, res) => {
 }));
 
 router.post('/logout', catchAsync(async (req, res) => {
-    await refreshSessions.revoke(req.body?.refreshToken);
+    const authHeader = req.headers.authorization || '';
+    const accessToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+    await refreshSessions.logout({
+        accessToken,
+        refreshToken: req.body?.refreshToken,
+    });
     res.set('Cache-Control', 'no-store');
     res.json({ success: true });
 }));

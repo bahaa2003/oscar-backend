@@ -9,7 +9,11 @@ const { Order, ORDER_STATUS, ORDER_EXECUTION_TYPES } = require('./order.model');
 const { debitWalletAtomic, refundWalletAtomic } = require('../wallet/wallet.service');
 const { calculateUserPrice } = require('./pricing.service');
 const { getProviderAdapter } = require('../providers/adapters/adapter.factory');
-const { validateOrderFields } = require('./orderFields.validator');
+const {
+    validateOrderFields,
+    validateFallbackCustomerInput,
+    isReservedProviderKey,
+} = require('./orderFields.validator');
 const {
     NotFoundError,
     BusinessRuleError,
@@ -181,6 +185,12 @@ const validateDynamicFieldsInput = (dynamicFields = [], submittedValues = {}) =>
     const unknownKeys = [];
 
     for (const [submittedKey, rawValue] of Object.entries(normalizedSubmitted)) {
+        if (isReservedProviderKey(submittedKey)) {
+            throw new BusinessRuleError(
+                `Reserved provider field '${submittedKey}' is not permitted.`,
+                'INVALID_ORDER_FIELDS'
+            );
+        }
         const normalizedKey = String(submittedKey || '').trim().toLowerCase();
         const matched = aliasMap.get(normalizedKey);
         if (!matched) {
@@ -568,9 +578,10 @@ const _attemptCreateOrder = async (
             );
             customerInput = { values, fieldsSnapshot };
         } else if (hasSubmittedValues) {
-            // No formal schema — save raw values so the fulfillment engine
-            // can forward them to the provider (e.g. { link: '...' }).
-            customerInput = { values: orderFieldsValues, fieldsSnapshot: [] };
+            // No formal schema — validate strictly against the explicit safe
+            // allowlist and reject all reserved provider keys (WPT-01).
+            const safeValues = validateFallbackCustomerInput(orderFieldsValues);
+            customerInput = { values: safeValues, fieldsSnapshot: [] };
         }
 
         // ── 2c. JIT Provider Price Verification ────────────────────────────────
@@ -1144,11 +1155,13 @@ const markOrderAsFailed = async (orderId, auditContext = null) => {
                 await User.findByIdAndUpdate(order.userId, decOp);
             }
         } else {
-            // ── Credit the wallet with the exact original amounts ────────────
+            // ── Credit the wallet with the exact original amounts & locked currency/rate (WPT-08) ──
             await refundWalletAtomic({
                 userId: order.userId,
                 walletDeducted: refundWallet,
                 creditUsedAmount: refundCredit,
+                orderCurrency: order.currency,
+                orderRateSnapshot: order.rateSnapshot,
                 reference: order._id,
                 description: `Refund for failed order #${order.orderNumber || order._id} (${totalRefund} ${order.currency || 'USD'})`,
                 session: session || undefined,
@@ -1321,6 +1334,8 @@ const processOrderRefund = async (orderId, remains = 0, auditContext = null) => 
                 userId: order.userId,
                 walletDeducted: refundAmount,
                 creditUsedAmount: 0,
+                orderCurrency: order.currency,
+                orderRateSnapshot: order.rateSnapshot,
                 reference: order._id,
                 description,
                 session: session || undefined,

@@ -425,17 +425,24 @@ const updateProduct = async (productId, updates) => {
         }
     }
 
-    // ── Manual price adjustment recalculation ─────────────────────────────
+    // ── Manual price adjustment recalculation (WPT-09) ────────────────────
     // When enableManualPrice is on and a provider link exists, enforce:
-    //   finalPrice = providerPrice + manualPriceAdjustment
+    //   manualPriceAdjustment >= 0 and finalPrice > 0 (never free/negative)
     const effectiveEnableManual = safe.enableManualPrice ?? product.enableManualPrice;
     const effectiveManualAdj = safe.manualPriceAdjustment ?? product.manualPriceAdjustment ?? 0;
+
+    if (Number(effectiveManualAdj) < 0) {
+        throw new BusinessRuleError('manualPriceAdjustment cannot be negative.', 'INVALID_PRICE_ADJUSTMENT');
+    }
 
     if (!providerLinkChanged && effectiveEnableManual && hasProviderLink) {
         const pp = product.providerProduct;
         const effectiveRawPrice = String(pp.rawPrice || pp.rawPayload?.product_price || 0);
         const rawPrice = effectiveRawPrice;
         const computedFinal = add(rawPrice, String(effectiveManualAdj));
+        if (!(Number(computedFinal) > 0)) {
+            throw new BusinessRuleError('Computed product price must be strictly greater than zero.', 'INVALID_PRODUCT_PRICE');
+        }
         safe.providerPrice = rawPrice;
         safe.finalPrice = computedFinal;
         safe.basePrice = computedFinal;

@@ -155,8 +155,11 @@ const createDepositRequest = async ({
     notifyNewDeposit(deposit);
 
     try {
+        const cleanUser = whatsappService.sanitizeWhatsAppField(user.name || user.email || userId, 80);
+        const cleanAmount = whatsappService.sanitizeWhatsAppField(`${deposit.requestedAmount} ${deposit.currency}`, 40);
+        const cleanMethod = whatsappService.sanitizeWhatsAppField(paymentMethodId, 64);
         whatsappService.sendAdminNotification(
-            `💰 *طلب شحن رصيد!*\nالمستخدم: ${user.name || user.email || userId}\nالمبلغ: ${deposit.requestedAmount} ${deposit.currency}\nوسيلة الدفع: ${paymentMethodId}`
+            `💰 *طلب شحن رصيد!*\nالمستخدم: ${cleanUser}\nالمبلغ: ${cleanAmount}\nوسيلة الدفع: ${cleanMethod}`
         ).catch((err) => {
             console.error('WhatsApp Notification failed:', err.message);
         });

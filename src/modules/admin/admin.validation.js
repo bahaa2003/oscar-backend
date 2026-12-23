@@ -122,10 +122,22 @@ const updateCreditLimitSchema = Joi.object({
 });
 
 const resetUserPasswordSchema = Joi.object({
-    password: Joi.string().min(8).max(128).required().messages({
-        'any.required': 'New password is required',
-        'string.min': 'Password must be at least 8 characters',
-    }),
+    password: Joi.string()
+        .min(12)
+        .pattern(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/)
+        .custom((value, helpers) => {
+            if (Buffer.byteLength(String(value || ''), 'utf8') > 72) {
+                return helpers.error('string.maxBytes');
+            }
+            return value;
+        })
+        .required()
+        .messages({
+            'any.required': 'New password is required',
+            'string.min': 'Password must be at least 12 characters',
+            'string.pattern.base': 'Password must contain at least one uppercase letter, one lowercase letter, and one number',
+            'string.maxBytes': 'Password must not exceed 72 bytes',
+        }),
 });
 
 const updateUserAvatarSchema = Joi.object({

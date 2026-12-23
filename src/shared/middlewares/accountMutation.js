@@ -8,8 +8,23 @@ module.exports = async (req,res,next) => {
         if (!/^[a-f\d]{24}$/i.test(String(id))) return next();
         const target=await User.findById(id).select('role');
         if(target && target.role!=='CUSTOMER') throw new AuthorizationError('Supervisors may manage customer accounts only.');
-        if (['role','permissions','isApiEnabled','apiAccessEnabled','currency','walletBalance','creditLimit','creditUsed','quantityLimit'].some(key=>Object.hasOwn(req.body || {},key))) {
-            throw new AuthorizationError('Privilege and financial account changes require an administrator.');
+        const adminOnlyFields = [
+            'role',
+            'permissions',
+            'email',
+            'password',
+            'verified',
+            'groupId',
+            'isApiEnabled',
+            'apiAccessEnabled',
+            'currency',
+            'walletBalance',
+            'creditLimit',
+            'creditUsed',
+            'quantityLimit',
+        ];
+        if (adminOnlyFields.some(key=>Object.hasOwn(req.body || {},key))) {
+            throw new AuthorizationError('Identity, privilege, and financial account changes require an administrator.');
         }
         next();
     } catch(error){next(error);}

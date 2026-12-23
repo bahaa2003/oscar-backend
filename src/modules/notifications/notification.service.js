@@ -358,7 +358,7 @@ const getMyNotifications = async (userId, { page = 1, limit = 20 } = {}) => {
         ],
     };
 
-    const [notifications, total, unreadCount] = await Promise.all([
+    const [rawNotifications, total, unreadCount] = await Promise.all([
         Notification.find(filter)
             .sort({ createdAt: -1 })
             .skip(skip)
@@ -368,10 +368,22 @@ const getMyNotifications = async (userId, { page = 1, limit = 20 } = {}) => {
         Notification.countDocuments({
             $or: [
                 { userId, scope: NOTIFICATION_SCOPE.USER, isRead: false },
-                { scope: NOTIFICATION_SCOPE.BROADCAST, isRead: false },
+                { scope: NOTIFICATION_SCOPE.BROADCAST, readBy: { $ne: userId } },
             ],
         }),
     ]);
+
+    const userIdStr = String(userId);
+    const notifications = rawNotifications.map((n) => {
+        if (n.scope === NOTIFICATION_SCOPE.BROADCAST) {
+            const readList = Array.isArray(n.readBy) ? n.readBy : [];
+            const isReadForUser = readList.some((id) => String(id) === userIdStr);
+            const { readBy, ...rest } = n;
+            return { ...rest, isRead: isReadForUser };
+        }
+        const { readBy, ...rest } = n;
+        return rest;
+    });
 
     return {
         notifications,
@@ -382,11 +394,22 @@ const getMyNotifications = async (userId, { page = 1, limit = 20 } = {}) => {
 
 /**
  * Mark a single notification as read.
- * Only the owner (or any user for broadcasts) can mark it.
+ * WPT-14: For BROADCAST notifications, record userId in `readBy` instead of
+ * mutating the shared `isRead` flag.
  */
 const markAsRead = async (notificationId, userId) => {
     const notification = await Notification.findById(notificationId);
     if (!notification) throw new NotFoundError('Notification');
+
+    if (notification.scope === NOTIFICATION_SCOPE.BROADCAST) {
+        await Notification.updateOne(
+            { _id: notification._id },
+            { $addToSet: { readBy: userId } }
+        );
+        const obj = notification.toObject();
+        delete obj.readBy;
+        return { ...obj, isRead: true };
+    }
 
     // Ownership check for user-scoped notifications
     if (
@@ -408,19 +431,20 @@ const markAsRead = async (notificationId, userId) => {
 
 /**
  * Mark ALL unread notifications for a user as read.
- * Includes user-scoped and broadcast notifications.
+ * Includes user-scoped (sets isRead=true) and broadcast (adds userId to readBy).
  */
 const markAllAsRead = async (userId) => {
-    const result = await Notification.updateMany(
-        {
-            $or: [
-                { userId, scope: NOTIFICATION_SCOPE.USER, isRead: false },
-                { scope: NOTIFICATION_SCOPE.BROADCAST, isRead: false },
-            ],
-        },
-        { $set: { isRead: true } }
-    );
-    return { modifiedCount: result.modifiedCount };
+    const [userRes, broadcastRes] = await Promise.all([
+        Notification.updateMany(
+            { userId, scope: NOTIFICATION_SCOPE.USER, isRead: false },
+            { $set: { isRead: true } }
+        ),
+        Notification.updateMany(
+            { scope: NOTIFICATION_SCOPE.BROADCAST, readBy: { $ne: userId } },
+            { $addToSet: { readBy: userId } }
+        ),
+    ]);
+    return { modifiedCount: (userRes.modifiedCount || 0) + (broadcastRes.modifiedCount || 0) };
 };
 
 /**
@@ -430,7 +454,7 @@ const getUnreadCount = async (userId) => {
     const count = await Notification.countDocuments({
         $or: [
             { userId, scope: NOTIFICATION_SCOPE.USER, isRead: false },
-            { scope: NOTIFICATION_SCOPE.BROADCAST, isRead: false },
+            { scope: NOTIFICATION_SCOPE.BROADCAST, readBy: { $ne: userId } },
         ],
     });
     return count;
