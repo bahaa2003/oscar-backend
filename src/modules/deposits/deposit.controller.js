@@ -82,19 +82,36 @@ const analyzeReceiptUpload = catchAsync(async (req, _res, next) => {
  * BEFORE this handler — req.file is populated on success.
  */
 const createDeposit = catchAsync(async (req, res) => {
-    // ── Validate file upload ─────────────────────────────────────────────
-    if (!req.file) {
+    const { requestedAmount, currency, paymentMethodId, notes, transactionId } = req.body;
+    const { resolveIsVodafoneCashMethod } = require('../paymentEvents/paymentEvent.service');
+    const { normalizeTransactionId } = require('../paymentEvents/paymentEvent.parser');
+    const isVodafoneCash = await resolveIsVodafoneCashMethod(paymentMethodId);
+
+    // ── Validate file upload / transactionId ─────────────────────────────
+    if (!isVodafoneCash && !req.file) {
         throw new BusinessRuleError(
             'Receipt image is required. Please upload a file.',
             'RECEIPT_REQUIRED'
         );
     }
 
-    if (!req.receiptAnalysisValidated) {
+    if (req.file && !req.receiptAnalysisValidated) {
         await validateReceiptUpload(req.file);
     }
 
-    const { requestedAmount, currency, paymentMethodId, notes } = req.body;
+    let normalizedTransactionId = null;
+    if (isVodafoneCash) {
+        normalizedTransactionId = normalizeTransactionId(transactionId);
+        if (!normalizedTransactionId) {
+            throw new BusinessRuleError(
+                'يرجى إدخال رقم العملية الصحيح (من 8 إلى 20 رقمًا) من رسالة فودافون كاش.',
+                'TRANSACTION_ID_REQUIRED'
+            );
+        }
+    } else if (transactionId !== undefined && transactionId !== null && String(transactionId).trim()) {
+        normalizedTransactionId = String(transactionId).trim();
+    }
+
     const senderDetails = depositService.normalizeSenderDetails(req.body);
 
     // ── Fetch current exchange rate ──────────────────────────────────────
@@ -116,9 +133,8 @@ const createDeposit = catchAsync(async (req, res) => {
     const parsedAmount = parseFloat(requestedAmount);
     const amountUsd = Number((parsedAmount / exchangeRate).toFixed(2));
 
-    // ── Build relative receipt path ──────────────────────────────────────
-    // req.file.path is absolute; we store only the relative part.
-    const receiptImage = `uploads/deposits/${req.file.filename}`;
+    // ── Build relative receipt path (optional for Vodafone Cash) ─────────
+    const receiptImage = req.file ? `uploads/deposits/${req.file.filename}` : null;
 
     // ── Persist ──────────────────────────────────────────────────────────
     const deposit = await depositService.createDepositRequest({
@@ -130,6 +146,7 @@ const createDeposit = catchAsync(async (req, res) => {
         amountUsd,
         receiptImage,
         notes: notes || null,
+        transactionId: normalizedTransactionId,
         senderDetails,
         auditContext: req.auditContext,
     });

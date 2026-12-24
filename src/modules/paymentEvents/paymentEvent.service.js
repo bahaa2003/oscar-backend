@@ -54,12 +54,40 @@ const normalizePaymentMethod = (value) => String(value || '')
     .toLowerCase().replace(/[\s_-]+/g, '');
 
 const isVodafoneCashMethod = (value) => {
-    const normalized = normalizePaymentMethod(value);
+    const raw = String(value || '');
+    const normalized = normalizePaymentMethod(raw);
     return normalized === 'vodafone'
         || normalized === 'vodafonecash'
         || normalized === 'vfcash'
-        || normalized.includes('vodafonecash')
-        || normalized.includes('vfcash');
+        || normalized.includes('vodafone')
+        || normalized.includes('vfcash')
+        || raw.includes('فودافون');
+};
+
+/**
+ * Resolve whether a deposit's paymentMethodId refers to Vodafone Cash,
+ * checking both the ID string AND the configured method name in paymentGroups
+ * (handles admin-created methods whose auto-generated ID is `method-<ts>-...`).
+ */
+const resolveIsVodafoneCashMethod = async (paymentMethodId) => {
+    if (isVodafoneCashMethod(paymentMethodId)) return true;
+    const id = String(paymentMethodId || '').trim();
+    if (!id) return false;
+    try {
+        const adminSettingsService = require('../admin/admin.settings.service');
+        const settings = await adminSettingsService.getPaymentSettings();
+        const groups = Array.isArray(settings?.paymentGroups) ? settings.paymentGroups : [];
+        for (const group of groups) {
+            const methods = Array.isArray(group?.methods) ? group.methods : [];
+            const found = methods.find((m) => String(m?.id || '').trim() === id);
+            if (found) {
+                return isVodafoneCashMethod(`${found.id || ''} ${found.name || ''}`);
+            }
+        }
+    } catch (_) {
+        // Fall through to false if settings lookup unavailable
+    }
+    return false;
 };
 
 const extractDepositTransactionId = (deposit) => {
@@ -172,7 +200,13 @@ const matchPaymentEvent = async (eventId) => {
         status: DEPOSIT_STATUS.PENDING,
         currency: { $in: ['EGP', 'EGY'] },
     });
-    const methodCandidates = deposits.filter((deposit) => isVodafoneCashMethod(deposit.paymentMethodId));
+    const methodChecks = await Promise.all(
+        deposits.map(async (deposit) => ({
+            deposit,
+            isVf: await resolveIsVodafoneCashMethod(deposit.paymentMethodId),
+        }))
+    );
+    const methodCandidates = methodChecks.filter((entry) => entry.isVf).map((entry) => entry.deposit);
     const transactionCandidates = methodCandidates.filter(
         (deposit) => extractDepositTransactionId(deposit) === event.transactionId
     );
@@ -219,7 +253,7 @@ const matchUnmatchedEventsForDeposit = async (depositId) => {
         !deposit
         || deposit.status !== DEPOSIT_STATUS.PENDING
         || !['EGP', 'EGY'].includes(deposit.currency)
-        || !isVodafoneCashMethod(deposit.paymentMethodId)
+        || !(await resolveIsVodafoneCashMethod(deposit.paymentMethodId))
     ) {
         return [];
     }
@@ -269,6 +303,8 @@ const listPaymentEvents = async ({ page = 1, limit = 25, matchStatus, parseStatu
 module.exports = {
     SYSTEM_ACTOR_ID,
     isTrustedSmsSender,
+    isVodafoneCashMethod,
+    resolveIsVodafoneCashMethod,
     toSafeSmsDate,
     persistEvent,
     matchPaymentEvent,
