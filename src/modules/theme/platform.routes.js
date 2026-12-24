@@ -41,6 +41,14 @@ const requirePaymentReviewer = (req, _res, next) => {
 };
 
 router.get('/settings', catchAsync(async (_req, res) => sendSuccess(res, await service.settings())));
+router.get('/seasonal', catchAsync(async (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    sendSuccess(res, await require('./seasonal.service').get({ bypassCache: true }));
+}));
+router.put('/seasonal', publishLimit, catchAsync(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    sendSuccess(res, await require('./seasonal.service').update(req.body, req.user._id), 'Seasonal theme saved');
+}));
 router.get('/presets', (_req, res) => sendSuccess(res, { presets: service.presets(), allowed: service.allowed }));
 router.post('/preview/validate', catchAsync(async (req, res) => sendSuccess(res,
     { configuration: service.validateTheme(req.body) }, 'Theme is valid')));
