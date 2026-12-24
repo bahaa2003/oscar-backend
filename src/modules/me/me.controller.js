@@ -351,16 +351,33 @@ const getProduct = catchAsync(async (req, res) => {
  * The uploaded file path is stored as `receiptImage`.
  */
 const createDeposit = catchAsync(async (req, res) => {
-    // ── Validate file upload ─────────────────────────────────────────────
-    if (!req.file) {
-        const { BusinessRuleError } = require('../../shared/errors/AppError');
+    const { requestedAmount, currency, paymentMethodId, notes, transactionId } = req.body;
+    const { BusinessRuleError } = require('../../shared/errors/AppError');
+    const { resolveIsVodafoneCashMethod } = require('../paymentEvents/paymentEvent.service');
+    const { normalizeTransactionId } = require('../paymentEvents/paymentEvent.parser');
+    const isVodafoneCash = await resolveIsVodafoneCashMethod(paymentMethodId);
+
+    // ── Validate file upload / transactionId ─────────────────────────────
+    if (!isVodafoneCash && !req.file) {
         throw new BusinessRuleError(
             'Receipt image is required. Please upload a file.',
             'RECEIPT_REQUIRED'
         );
     }
 
-    const { requestedAmount, currency, paymentMethodId, notes } = req.body;
+    let normalizedTransactionId = null;
+    if (isVodafoneCash) {
+        normalizedTransactionId = normalizeTransactionId(transactionId);
+        if (!normalizedTransactionId) {
+            throw new BusinessRuleError(
+                'يرجى إدخال رقم العملية الصحيح (من 8 إلى 20 رقمًا) من رسالة فودافون كاش.',
+                'TRANSACTION_ID_REQUIRED'
+            );
+        }
+    } else if (transactionId !== undefined && transactionId !== null && String(transactionId).trim()) {
+        normalizedTransactionId = String(transactionId).trim();
+    }
+
     const senderDetails = depositService.normalizeSenderDetails(req.body);
 
     // ── Fetch current exchange rate ──────────────────────────────────────
@@ -371,7 +388,6 @@ const createDeposit = catchAsync(async (req, res) => {
     });
 
     if (!currencyDoc) {
-        const { BusinessRuleError } = require('../../shared/errors/AppError');
         throw new BusinessRuleError(
             `Currency '${currency}' is not supported or is inactive.`,
             'INVALID_CURRENCY'
@@ -384,8 +400,8 @@ const createDeposit = catchAsync(async (req, res) => {
     const parsedAmount = parseFloat(requestedAmount);
     const amountUsd = Number((parsedAmount / exchangeRate).toFixed(2));
 
-    // ── Build relative receipt path ──────────────────────────────────────
-    const receiptImage = `uploads/deposits/${req.file.filename}`;
+    // ── Build relative receipt path (optional for Vodafone Cash) ─────────
+    const receiptImage = req.file ? `uploads/deposits/${req.file.filename}` : null;
 
     // ── Persist ──────────────────────────────────────────────────────────
     const deposit = await depositService.createDepositRequest({
@@ -397,6 +413,7 @@ const createDeposit = catchAsync(async (req, res) => {
         amountUsd,
         receiptImage,
         notes: notes || null,
+        transactionId: normalizedTransactionId,
         senderDetails,
         auditContext: {
             actorId: req.user._id,

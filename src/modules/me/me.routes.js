@@ -113,6 +113,10 @@ const createDepositValidation = [
         .optional()
         .isString().trim()
         .isLength({ max: 500 }).withMessage('notes cannot exceed 500 characters'),
+    body('transactionId')
+        .optional({ nullable: true })
+        .isString().trim()
+        .isLength({ max: 64 }).withMessage('transactionId cannot exceed 64 characters'),
     body('senderDetails')
         .optional()
         .custom((value) => typeof value === 'string' || (value && typeof value === 'object'))
