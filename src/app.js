@@ -112,11 +112,17 @@ for (const category of ['deposits', 'targets', 'order-fields', 'sub-agent-proofs
     app.use(`/api/uploads/${category}`, require('./shared/middlewares/authenticate'), require('./shared/middlewares/privateUploadAccess')(category));
 }
 // Separate public directories prevent traversal into financial evidence.
+// Upload names are unique and never rewritten, so public media can be cached;
+// profile photos are personal and stay in the browser cache only.
+const PUBLIC_UPLOAD_CACHE_CONTROL = 'public, max-age=2592000'; // 30 days
+const AVATAR_UPLOAD_CACHE_CONTROL = 'private, max-age=86400'; // 1 day
 for (const category of ['avatars', 'products', 'categories', 'payments', 'themes', 'target-apps']) {
+    const cacheControl = category === 'avatars' ? AVATAR_UPLOAD_CACHE_CONTROL : PUBLIC_UPLOAD_CACHE_CONTROL;
     app.use(`/uploads/${category}`, express.static(path.join(__dirname, '..', 'uploads', category), {
-        dotfiles: 'deny', setHeaders: res => {
+        dotfiles: 'deny', cacheControl: false, setHeaders: res => {
             res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
             res.setHeader('X-Content-Type-Options', 'nosniff');
+            res.setHeader('Cache-Control', cacheControl);
         },
     }));
 }
