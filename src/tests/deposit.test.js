@@ -162,10 +162,12 @@ describe('[1] Model validation', () => {
         ).rejects.toThrow(/greater than 0/);
     });
 
-    it('rejects when receiptImage is missing', async () => {
-        await expect(
-            DepositRequest.create({ userId, ...VALID_DEPOSIT, receiptImage: undefined })
-        ).rejects.toThrow(/receiptImage is required/);
+    // Vodafone Cash deposits carry a transactionId instead of a receipt image,
+    // so the model accepts a missing receiptImage; the controllers still demand
+    // a receipt for every other payment method (RECEIPT_REQUIRED).
+    it('accepts a missing receiptImage (stored as null)', async () => {
+        const doc = await DepositRequest.create({ userId, ...VALID_DEPOSIT, receiptImage: undefined });
+        expect(doc.receiptImage).toBeNull();
     });
 
     it('rejects when paymentMethodId is missing', async () => {
