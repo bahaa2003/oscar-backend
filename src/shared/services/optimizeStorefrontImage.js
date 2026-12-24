@@ -4,6 +4,7 @@ const fs = require('fs/promises');
 const path = require('path');
 const sharp = require('sharp');
 const { validateUploadedFileSignature } = require('../middlewares/upload');
+const { isAnimatedPngBuffer } = require('../utils/animatedPng');
 
 // Preserve animated and other legacy formats as they were uploaded.
 module.exports = async (file) => {
@@ -12,6 +13,8 @@ module.exports = async (file) => {
     const input = await fs.readFile(file.path);
     const metadata = await sharp(input, { animated: true, limitInputPixels: 40_000_000 }).metadata();
     if (metadata.pages > 1) return file;
+    // libvips reads an animated PNG (APNG) as one still frame: keep it as uploaded.
+    if (metadata.format === 'png' && isAnimatedPngBuffer(input)) return file;
     const outputPath = `${file.path}.optimized.webp`;
     try {
         const output = await sharp(input, { limitInputPixels: 40_000_000 })
