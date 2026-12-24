@@ -6,6 +6,7 @@ const express = require('express');
 const helmet = require('helmet');
 const cors = require('cors');
 const morgan = require('morgan');
+const compression = require('compression');
 
 const config = require('./config/config');
 const globalErrorHandler = require('./shared/errors/errorHandler');
@@ -82,6 +83,11 @@ app.use(
         credentials: true,
     })
 );
+
+// ── Response compression ──────────────────────────────────────────────────────
+// gzip/deflate for text responses (JSON/HTML/CSS/JS). Skips already-compressed
+// media automatically and tiny payloads (<1KB). Honors `Cache-Control: no-transform`.
+app.use(compression({ threshold: 1024 }));
 
 // ── Request Parsing ───────────────────────────────────────────────────────────
 // Preserve exact raw bytes for HMAC-SHA256 verification on /api/payment-events/vodafone-cash.
